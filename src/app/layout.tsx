@@ -13,9 +13,9 @@ const poppins = Poppins({
 });
 
 export const metadata: Metadata = {
-  title: "sktch Labs",
+  title: "LEARN II DRIVE | II LEARN ACADEMY",
   description:
-    "Design amazing digital experiences that create more happy in the world.",
+    "Practice defensive-driving decisions with LEARN II DRIVE by II LEARN ACADEMY.",
 };
 
 export default async function RootLayout({
@@ -25,11 +25,14 @@ export default async function RootLayout({
 }>) {
   // A fresh CSP nonce requires rendering each document per request.
   await connection();
+  const authConfigured =
+    process.env.NODE_ENV !== "production" || Boolean(process.env.NEXTAUTH_SECRET);
+
   return (
     <html lang="en">
       <body className={`${poppins.variable} antialiased`}>
         <MainProviders>
-          <Provider> {children} </Provider>
+          <Provider authConfigured={authConfigured}>{children}</Provider>
         </MainProviders>
         <Toaster position="top-right" closeButton />
       </body>

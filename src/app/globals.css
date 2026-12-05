@@ -131,3 +131,36 @@
     font-family: "Poppins", sans-serif;
   }
 }
+
+.drive-theme {
+  color-scheme: dark;
+  --background: #0b1010;
+  --foreground: #f4f3ed;
+  --card: #151e1b;
+  --card-foreground: var(--foreground);
+  --primary: #d4b45f;
+  --primary-foreground: var(--background);
+  --secondary: #232d29;
+  --secondary-foreground: var(--foreground);
+  --muted: var(--secondary);
+  --muted-foreground: #a3aeaa;
+  --accent: #26352e;
+  --accent-foreground: var(--foreground);
+  --border: #303c37;
+  --input: #75827b;
+  --ring: #e7cd85;
+  --destructive: #ef6464;
+  --drive-success: #34b985;
+  --drive-warning: #e8ab46;
+}
+
+.drive-theme :focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .drive-theme :is(button, input, label, a) {
+    transition: none;
+  }
+}

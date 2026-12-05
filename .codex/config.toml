@@ -1,0 +1,4 @@
+[mcp_servers.codebase-memory-mcp]
+command = 'C:\Program Files\nodejs\npx.cmd'
+args = ['-y', 'codebase-memory-mcp@0.12.1']
+startup_timeout_sec = 120

@@ -1,105 +1,42 @@
-# LEARN II DRIVE — Implementation plan and status
+# LEARN II DRIVE — Phase 1 implementation
 
-Prepared 2026-12-05. This is a proposed plan, not a repository audit or completed work report. No application repository, dependency manifest, schema, deployment environment or test output was supplied with this documentation package. Developer reports having begun work, but individual feature status is unverified.
+The accepted Fiverr order, agreed pre-order requirements, and [project scope](PROJECT_SCOPE.md) set the development ceiling. The [design system](DESIGN_SYSTEM.md), [user flow](USER_FLOW.md), and visual references guide the experience.
 
-## 1. Inspect and establish baseline
-- Read AGENTS.md, scope, design and flow documents. Inspect actual files and existing code conventions; identify project package manager, routes, component library, theme, auth, data access, provider integration, test scripts, and deployment setup.
-- Create a gap assessment with actual paths and symbols; mark each requirement verified implemented, partial, missing, blocked, or out of scope.
-- Propose a minimal file-level change plan. Do not invent existing paths. For the initial planning task, wait for approval before application code edits.
+## Phase 1 delivery
 
-## 2. Critical feasibility gate (before building a large UI around a provider)
-| Check | Evidence required |
+1. Build one responsive student journey for welcome, coach setup, Road Rage practice, and a basic performance summary. Reuse existing theme variables and controls. Cover upload, consent, coach name, male/female voice selection, and unavailable or interrupted states.
+2. Validate the authorized photo-to-LiveAvatar workflow and genuine two-way OpenAI voice on the client’s account. Confirm personalized lip sync, voice selection, scenario context, usable turn data, limits, and deletion. Keep live provider access gated until these checks pass. A different coaching experience requires written client approval.
+3. Use the existing NextAuth credentials flow with named test accounts once the backend is available. If it cannot serve the demo, propose individual expiring access for approval. Check ownership on the server, validate photos before transfer, and use only scoped session credentials in the browser. Request microphone access after student action and release tracks and sessions on exit.
+4. Run one Road Rage lesson from approved prompts, fixed scene order, licensed stills, and simple approved assessment criteria. Offer contextual feedback and a basic summary from actual results. Limit persistence to the owner-scoped records needed for the demonstration.
+5. Verify the demo and present it for written client approval. Phase 2 starts after acceptance and includes remaining course content, LearnWorlds, Stripe, student management, progress tracking, final testing, production deployment, and ownership transfer.
+
+## Baseline and dependencies
+
+- The npm-locked Next.js App Router starter includes React, Tailwind/shadcn primitives, NextAuth, and Jest. The initial audit passed lint, type-check, all 24 existing tests, and the production build. The local production smoke test found a placeholder home, a missing login page, missing auth configuration, and a policy that denies microphone access.
+- No LiveAvatar or OpenAI test credentials, verified auth backend, consented likeness, approved final script/rubric, or licensed lesson stills were available when implementation began. Independent UI work can proceed. A provider sandbox session or local UI preview is insufficient for live demo acceptance.
+- Confirm the exact account contract and allowed usage before adding provider-facing configuration. The [LiveAvatar image API](https://docs.liveavatar.com/api-reference/avatar/create-image-avatar-alpha) is alpha. The [OpenAI Realtime connector](https://docs.liveavatar.com/docs/lite-mode/connectors/openai-realtime) is the first path to validate.
+
+## Verification
+
+Run `npm run lint`, `npm run type-check`, `npm test -- --runInBand`, and `npm run build`. Use the repo-pinned toolchain for handoff. Verify the student journey in desktop Chrome, iOS Safari, and Android Chrome, including small-screen layout, keyboard controls, invalid upload, consent, denied microphone, session exit, reconnect, ownership, and the real scenario summary.
+
+## Implementation record
+
+| Work package | Status |
 |---|---|
-| Photo-to-live avatar | Create from a newly uploaded, authorized photo using the intended API and plan; confirm consent/verification requirements, processing time, creation charges and avatar limits |
-| Live voice | Genuine two-way interaction with unexpected spoken questions; confirm supported platform voice selection and behavior |
-| Avatar output | Demonstrate provider-supported personalized live facial animation/lip sync if available; verify exact image likeness workflow, not just stock avatar |
-| Educational control | Inject approved scenario context, receive response, support clarification and capture necessary structured events |
-| Browser behavior | Test target desktop and mobile browser microphone permissions, playback, latency and cleanup |
-| Usage and limits | Confirm credits, per-minute fees, concurrent sessions, idle timeout and plan constraints |
-| Privacy | Confirm consent process, data handling, deletion, storage and age-related considerations |
+| Student UI | Implemented on `/` in `src/features/learn-ii-drive`. The public preview covers welcome, coach setup, one Road Rage sample, and a decision review. It reuses the shared components and puts the driving palette behind a scoped theme. |
+| Photo, consent, and coach settings | Local UI implemented. The picker checks the preview size and JPEG/PNG signatures, displays a temporary browser URL, and releases it on replacement, removal, or exit from setup. Consent resets with each photo. Name and voice are local form inputs. Upload and coach creation require the authenticated provider path. |
+| Road Rage and feedback | The sample implements the single decision documented in the supplied references. Its result comes from the selected answer and its takeaway is instructional copy. The final scene sequence, training media, assessment criteria, and live feedback still need approved inputs. |
+| Demo access and live coaching | Blocked by access and validation. Use named accounts from the existing backend. If needed, seek approval for a privately hosted demo with individually expiring credentials through NextAuth. Validate the LiveAvatar photo, stream and consent flow on the client account, then confirm that the connector can supply the context and turn data needed for the lesson. If animation is unsupported, submit the portrait-plus-live-voice alternative for written approval. |
 
-OpenAI and HeyGen LiveAvatar are candidate services, not confirmed installed or tested. Check current official documentation and account entitlements before coding. Evaluate an alternative provider only if necessary. No paid subscription or alternative experience without authorization. Static authorized photo plus live voice is a potential client-approved fallback, not an automatic substitute.
+### Verification results
 
-Official starting points (verify current documentation and actual account plan): [OpenAI API](https://platform.openai.com/docs/), [LiveAvatar](https://docs.liveavatar.com/), [LearnWorlds](https://www.learnworlds.com/), [Stripe](https://docs.stripe.com/).
+- Node 22.22.2 and npm 10.9.7 with the workspace’s installed dependencies. `npm run lint`, `npm run type-check`, `npm test -- --runInBand` (24 tests in four suites), and `npm run build` passed.
+- Built app started with `npm run start -- --hostname 127.0.0.1 --port 3417`. Chrome DevTools verified layout at 360, 390, 768, 1024, and 1440 CSS pixels, keyboard activation and heading focus, reduced motion, and photo selection in mobile emulation. Valid PNG preview, invalid/corrupt/oversized file rejection, consent reset, safe and unsafe decision feedback, and retry reset passed. The public preview loaded with zero HTTP errors when auth was unconfigured. Camera and microphone were denied in the preview.
+- Physical mobile browsers, authenticated access, personalized live avatar and voice, live assessment, and cross-account isolation await the client test environment and approved lesson inputs.
 
-## 3. Proposed architecture
-```mermaid
-flowchart TD
-  U[Responsive student UI] --> A[Application auth and session orchestration]
-  A --> C[Coach / provider adapter]
-  A --> S[Predefined scenario controller]
-  A --> R[Assessment and progress service]
-  C --> P[Validated avatar and voice provider]
-  S --> M[Approved content and media]
-  R --> D[Application persistence]
-  A --> D
-  A -. Phase 2 .-> L[LearnWorlds]
-  L -. agreed payment flow .-> T[Stripe]
-  A -. direct payment only if agreed .-> T
-```
+### Welcome artwork
 
-Browser real-time media path depends on the selected provider SDK; it may connect directly to the provider with short-lived scoped credentials. Do not proxy large continuous audio/video through serverless handlers unless justified and supported. The application backend controls ownership, session lifecycle, scenario progress, persistence, and assessment validation. Use one suitable real-time voice pipeline, not overlapping paid voice systems without reason.
+`public/images/learn-ii-drive-welcome.webp` is original decorative welcome artwork from the built-in imagegen tool. Official marks and approved lesson media are still needed for the client demo.
 
-Prefer a modular monolith and existing infrastructure. Candidate stack: Next.js, TypeScript, Tailwind, shadcn/ui, PostgreSQL/Prisma, secure object storage; use actual repository choices where present. Redis/queues, vector databases and separate services are not defaults. No specific database schema is imposed; identify existing user, coach, consent, scenario, session, response, assessment and progress representations and extend only as required.
-
-## 4. Delivery sequence
-| Order | Work package | Phase | Status |
-|---|---|---|---|
-| 1 | Baseline repository inspection and gap analysis | 1 | Not verified |
-| 2 | Provider feasibility, consent and authorized test photo | 1 | Not verified; access may block |
-| 3 | Theme tokens, minimal reusable UI, welcome and coach setup | 1 | Not verified |
-| 4 | Genuine voice session and coach presentation | 1 | Not verified; provider validation gate |
-| 5 | One bounded defensive-driving practice scenario and feedback | 1 | Not verified; approved content needed |
-| 6 | Basic demonstration performance summary and demo QA | 1 | Not verified; rubric/approval needed |
-| 7 | Client demonstration and written review/approval | 1 | Pending confirmation |
-| 8 | Remaining agreed course content, student management and progress | 2 | Gated by Phase 1 approval |
-| 9 | LearnWorlds and Stripe integration | 2 | Gated; account plan/access needed |
-| 10 | End-to-end QA, deployment, documentation and ownership transfer | 2 | Gated |
-
-Phase 1 accepted order is $400 / 5 days with original delivery December 6, 2026. Phase 2 is $500; original combined plan was 10 days. Developer requested a draft for a five-day extension to the current milestone due to technical validation and testing. No confirmed revised deadline or extension acceptance is available. Do not claim the original or revised schedule is guaranteed.
-
-## 5. Access and inputs
-| Dependency | Request | Timing |
-|---|---|---|
-| AI intelligence / voice | Client-owned OpenAI project access with API billing and agreed usage budget, if chosen | Feasibility |
-| Live avatar | Client-owned LiveAvatar account with API plan, avatar creation/session permissions, test credits, agreed cost limits | Feasibility |
-| Approved assets | Approved logos, authorized instructor photo and consent, scenario script, licensed road media, scoring rubric | Feasibility/demo |
-| Repository | Existing private repo invitation with least privilege, or client-approved repository setup | Development |
-| Test hosting and storage | Existing environment or approved project access; scoped credentials for authorized media | Demo as needed |
-| LearnWorlds | Relevant admin/developer access, API entitlements, test users, existing enrollment and authentication configuration | Phase 2 |
-| Stripe | Appropriate developer/team access and sandbox credentials, payment flow ownership, webhook configuration if needed | Phase 2 |
-| Production hosting/domain | Deployment access, DNS delegation, database/storage environment and approved billing | Phase 2 |
-
-Prefer delegated invitations, not passwords. Keep permanent API keys in server-side secrets and out of Markdown, source code, browser bundles and logs. Do not request native app-store accounts for a browser-only MVP. Confirm actual service plan and cost before purchases. Client approval needed for material changes to provider, cost or expected interaction.
-
-## 6. Verification matrix
-| Area | Minimum checks |
-|---|---|
-| Build quality | Available lint, type checks, tests and production build, using repository scripts; record results |
-| Coach form | Mobile photo selection, invalid upload, mandatory consent, voice/name validation, processing/retry |
-| Authorization | Cross-user record/media/session requests denied; expired or invalid session credentials rejected |
-| Real-time interaction | Live spoken question and contextual response, interruption/disconnect behavior where supported, denied microphone, session cleanup |
-| Scenario | Correct/incorrect/equivalent/unclear answers, bounded retries, deterministic scene progression, progress from actual state |
-| Assessment | Approved rubric boundaries, invalid AI outputs rejected, unknown results not fabricated, completion idempotency |
-| Responsive | Actual screenshots, mobile and desktop layouts, accessibility and keyboard/focus; target browser tests |
-| Phase 2 | Test enrollment, payment success/failure/cancel, webhook verification/idempotency if applicable, no duplicate payments, end-to-end authorized access |
-| Handover | Setup docs, environment variable names without values, deployment procedure, owner access, verified transfer per agreement |
-
-Use actual repository scripts. For example, inspect `package.json` before selecting npm/pnpm/yarn commands. If a test environment or credential is unavailable, explicitly mark the check blocked; do not claim it passed. No actual application test has been run for this package.
-
-## 7. Completion record template
-Update after each approved work package:
-
-```md
-### Task: [actual task]
-- Status: verified implemented / partial / blocked / out of scope
-- Requirement: [scope reference]
-- Files and symbols: [actual paths]
-- Decision and reason: [why]
-- Verification: [exact command or browser test, result]
-- Remaining dependencies: [actual blocker]
-- Approval needed: [if any]
-```
-
-## 8. Stop conditions
-Stop and report if authorized photo-to-live avatar creation is unsupported, the provider plan requires unapproved charges, the final curriculum or scoring rules are missing, a security/privacy requirement is unresolved, or the client requests a feature materially outside scope. Offer the simplest practical alternative and obtain approval where the agreed experience would change. Do not use mock success to pass acceptance.
+> Photorealistic editorial welcome banner for LEARN II DRIVE, a professional defensive-driving education web app. Wide landscape aerial-oblique view of a two-lane coastal California road curving gently around dark forest-green coastal hills above the Pacific at late gold-hour. Road and a single small everyday charcoal car concentrated on the right two-thirds, soft hazy tree shadows and land texture on the left, deep emerald charcoal, muted warm amber sunlight, subdued slate blue water. Premium cinematic real-world transportation photography, authentic roadway and proportions, quiet and safety-oriented, softly shadowed, clean crop at portrait or landscape. No text, watermarks, people, signs, logos, city skyline, graphic overlays, or stylized simulation.
