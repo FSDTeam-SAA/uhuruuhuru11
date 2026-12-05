@@ -1,5 +1,9 @@
 // The first decision is supplied in the client's escalation reference.
 export const roadRageSample = {
+  id: "road-rage-sample-v1",
+  image: "/images/learn-ii-drive-road-rage.webp",
+  imageAlt: "A vehicle is following closely in the rearview mirror, with open space ahead.",
+  tagline: "One moment. One decision. A lifetime of consequences.",
   title: "Road Rage",
   subtitle: "The Decision That Changes Everything",
   scene: "The pressure begins",

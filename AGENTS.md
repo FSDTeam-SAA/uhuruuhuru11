@@ -10,6 +10,10 @@ Build a scope-conscious, mobile-first MVP of LEARN II DRIVE, an interactive driv
 - [Implementation plan](docs/IMPLEMENTATION_PLAN.md): sequencing, technical feasibility, tests and status.
 - [Visual references](docs/references/README.md): original client references and generated concept.
 
+## Codebase Memory MCP
+- For repository questions and changes, start with the Codebase Memory MCP graph. Use `search_graph` for symbols, `trace_path` for callers or dependencies, and `get_architecture` for an overview.
+- Verify relevant findings in source. Use `rg` for literal searches and when the MCP index is unavailable or misses a path.
+
 ## Inspect → plan → implement → verify
 1. Inspect the existing repository, nested AGENTS.md files, package manager and lockfile, scripts, routes, layouts, components, styles, API contracts, auth, database schema, config and tests. Use the actual files as the source of truth for implementation details.
 2. Map existing work to requirements. Mark items as verified implemented, partial, missing, blocked or out of scope; include evidence paths and relevant symbols.

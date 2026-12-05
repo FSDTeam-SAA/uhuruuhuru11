@@ -1,0 +1,21 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "codebase-memory-mcp",
+            "tool": "index_status",
+            "input": {
+              "project": "${cwd}",
+              "diagnostics": "none"
+            },
+            "timeout": 5,
+            "statusMessage": "Checking the codebase index"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,6 +1,7 @@
 "use client";
 
 import Image from "next/image";
+import Link from "next/link";
 import {
   ArrowLeft,
   ArrowRight,
@@ -16,7 +17,7 @@ import { roadRageSample, type RoadRageDecision } from "./road-rage-sample";
 
 type Screen = "welcome" | "setup" | "practice" | "summary";
 
-export function DrivingDemo() {
+export function DrivingDemo({ portalReady }: { portalReady: boolean }) {
   const [screen, setScreen] = useState<Screen>("welcome");
   const [decision, setDecision] = useState<RoadRageDecision>();
   const [practiceReturn, setPracticeReturn] = useState<"welcome" | "setup">("welcome");
@@ -64,7 +65,9 @@ export function DrivingDemo() {
               II LEARN ACADEMY
             </p>
           </div>
-          {screen !== "welcome" && (
+          {screen === "welcome" ? (
+            <Button asChild variant="outline" className="min-h-11"><Link href="/learn">Student sign in</Link></Button>
+          ) : (
             <Button variant="ghost" onClick={goBack} className="min-h-12 px-3">
               <ArrowLeft aria-hidden="true" />
               {screen === "practice" ? "Exit sample" : screen === "setup" ? "Back" : "Home"}
@@ -97,9 +100,15 @@ export function DrivingDemo() {
                 <p className="mt-5 max-w-sm text-base leading-relaxed text-foreground sm:text-lg">
                   Your personal AI coach. Real-world situations. Better decisions.
                 </p>
-                <Button onClick={() => setScreen("setup")} className="mt-7 min-h-12 w-full px-5 sm:w-auto">
-                  Create Your AI Coach <ArrowRight aria-hidden="true" />
-                </Button>
+                {portalReady ? (
+                  <Button asChild className="mt-7 min-h-12 w-full px-5 sm:w-auto">
+                    <Link href="/learn/coach">Create Your AI Coach <ArrowRight aria-hidden="true" /></Link>
+                  </Button>
+                ) : (
+                  <Button onClick={() => setScreen("setup")} className="mt-7 min-h-12 w-full px-5 sm:w-auto">
+                    Create Your AI Coach <ArrowRight aria-hidden="true" />
+                  </Button>
+                )}
               </div>
             </section>
             <Card className="mt-5 flex flex-col items-start gap-4 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">

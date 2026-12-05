@@ -1,20 +1,26 @@
 import Image from "next/image";
 import { ArrowRight, ImagePlus, Info, UserRound } from "lucide-react";
-import { useEffect, useRef, useState, type ChangeEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { coachConsentVersion } from "./contracts";
 import {
   photoPreviewAccept,
   photoPreviewHint,
   validatePreviewPhoto,
 } from "./photo-preview";
 
-export function CoachSetup({ onPractice }: { onPractice: () => void }) {
-  const [preview, setPreview] = useState<{ url: string; name: string }>();
+export function CoachSetup({ onPractice, onCreate }: {
+  onPractice?: () => void;
+  onCreate?: (form: FormData) => Promise<void>;
+}) {
+  const [preview, setPreview] = useState<{ url: string; file: File }>();
   const [photoError, setPhotoError] = useState<string>();
   const [consent, setConsent] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [submitError, setSubmitError] = useState("");
   const previewUrl = useRef<string>(null);
   const selection = useRef(0);
 
@@ -50,11 +56,29 @@ export function CoachSetup({ onPractice }: { onPractice: () => void }) {
 
       const url = URL.createObjectURL(file);
       previewUrl.current = url;
-      setPreview({ url, name: file.name });
+      setPreview({ url, file });
     } catch {
       if (request === selection.current) {
         setPhotoError("This photo could not be opened. Choose another file.");
       }
+    }
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!onCreate || !consent || !preview || busy) return;
+    const data = new FormData(event.currentTarget);
+    data.set("photo", preview.file);
+    data.set("consent", coachConsentVersion);
+    setBusy(true);
+    setSubmitError("");
+    try {
+      await onCreate(data);
+      clearPhoto();
+    } catch (error) {
+      setSubmitError(error instanceof Error ? error.message : "Could not create your coach.");
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -67,7 +91,7 @@ export function CoachSetup({ onPractice }: { onPractice: () => void }) {
         Choose an authorized photo, a coach name, and a voice for practice.
       </p>
 
-      <div className="mt-7 grid items-start gap-5 min-[850px]:grid-cols-2">
+      <form onSubmit={submit} aria-busy={busy} className="mt-7 grid items-start gap-5 min-[850px]:grid-cols-2">
         <Card className="gap-4 p-4 sm:p-6">
           <div className="relative grid min-h-52 place-items-center overflow-hidden rounded-xl border bg-background">
             {preview ? (
@@ -100,21 +124,22 @@ export function CoachSetup({ onPractice }: { onPractice: () => void }) {
                 type="file"
                 accept={photoPreviewAccept}
                 onChange={selectPhoto}
+                disabled={busy}
                 aria-describedby={photoError ? "photo-help photo-error" : "photo-help"}
                 aria-invalid={Boolean(photoError)}
                 className="sr-only"
               />
             </label>
             {preview && (
-              <Button type="button" variant="ghost" className="min-h-12" onClick={clearPhoto}>
+              <Button type="button" variant="ghost" className="min-h-12" onClick={clearPhoto} disabled={busy}>
                 Remove photo
               </Button>
             )}
           </div>
           <p id="photo-help" className="text-sm text-muted-foreground">
-            {photoPreviewHint} Your preview stays in this tab.
+            {photoPreviewHint} {onCreate ? "Use a 16:9 or 9:16 photo with one person and a short side of at least 1080 pixels." : "Your preview stays in this tab."}
           </p>
-          {preview && <p className="break-all text-sm" role="status">{preview.name}</p>}
+          {preview && <p className="break-all text-sm" role="status">{preview.file.name}</p>}
           {photoError && (
             <p id="photo-error" role="alert" className="text-sm text-destructive">
               {photoError}
@@ -125,14 +150,14 @@ export function CoachSetup({ onPractice }: { onPractice: () => void }) {
         <Card className="gap-5 p-4 sm:p-6">
           <div className="grid gap-2">
             <Label htmlFor="coach-name">Coach name</Label>
-            <Input id="coach-name" placeholder="Enter a name" maxLength={60} className="min-h-12 border-input" />
+            <Input id="coach-name" name="name" required disabled={busy} placeholder="Enter a name" maxLength={60} className="min-h-12 border-input" />
           </div>
-          <fieldset>
+          <fieldset disabled={busy}>
             <legend className="mb-2 text-sm font-medium">Coach voice</legend>
             <div className="grid grid-cols-2 gap-3">
               {["Male", "Female"].map((voice) => (
                 <label key={voice} className="flex min-h-12 cursor-pointer items-center gap-2 rounded-lg border border-input bg-background px-3 text-sm has-checked:border-primary has-checked:bg-accent">
-                  <input type="radio" name="coach-voice" value={voice} className="size-4 shrink-0 accent-primary" />
+                  <input type="radio" name="voice" value={voice.toLowerCase()} required className="size-4 shrink-0 accent-primary" />
                   {voice}
                 </label>
               ))}
@@ -143,22 +168,28 @@ export function CoachSetup({ onPractice }: { onPractice: () => void }) {
               type="checkbox"
               className="mt-0.5 size-5 shrink-0 accent-primary"
               checked={consent}
+              disabled={busy}
               onChange={(event) => setConsent(event.currentTarget.checked)}
             />
-            I confirm I am authorized to use this photo and consent to using it to create my AI coach.
+            <span>I confirm I am authorized to use this photo and consent to {onCreate ? "sending it to LiveAvatar to create my AI coach" : "using it to create my AI coach"}.</span>
           </label>
-          <div id="coach-availability" className="flex items-start gap-2 text-sm text-muted-foreground">
-            <Info aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-primary" />
-            <p>Live coach creation is currently unavailable.</p>
-          </div>
-          <Button type="button" className="min-h-12 w-full" aria-describedby="coach-availability" disabled>
-            Create My Coach
+          {!onCreate && (
+            <div id="coach-availability" className="flex items-start gap-2 text-sm text-muted-foreground">
+              <Info aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-primary" />
+              <p>Live coach creation is currently unavailable.</p>
+            </div>
+          )}
+          {submitError && <p role="alert" className="text-sm text-destructive">{submitError}</p>}
+          <Button type="submit" className="min-h-12 w-full" aria-describedby={onCreate ? undefined : "coach-availability"} disabled={!onCreate || !consent || !preview || busy}>
+            {busy ? "Submitting photo…" : "Create My Coach"}
           </Button>
-          <Button type="button" variant="ghost" className="min-h-12 w-full whitespace-normal" onClick={onPractice}>
-            Try the Road Rage sample <ArrowRight aria-hidden="true" />
-          </Button>
+          {onPractice && (
+            <Button type="button" variant="ghost" className="min-h-12 w-full whitespace-normal" onClick={onPractice}>
+              Try the Road Rage sample <ArrowRight aria-hidden="true" />
+            </Button>
+          )}
         </Card>
-      </div>
+      </form>
     </>
   );
 }

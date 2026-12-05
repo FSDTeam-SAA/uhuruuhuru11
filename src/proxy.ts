@@ -1,10 +1,14 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { getToken } from "next-auth/jwt";
+import { liveKitOrigin } from "@/features/learn-ii-drive/livekit-origin";
 
 export async function proxy(request: NextRequest) {
   const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
   const isDev = process.env.NODE_ENV !== "production";
+  const { pathname } = request.nextUrl;
+  const videoOrigin = pathname === "/learn/practice" && process.env.LIVEAVATAR_ENABLE_VOICE === "true"
+    ? liveKitOrigin() : undefined;
   const apiOrigin = process.env.NEXT_PUBLIC_API_URL
     ? new URL(process.env.NEXT_PUBLIC_API_URL).origin
     : "";
@@ -15,7 +19,7 @@ export async function proxy(request: NextRequest) {
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob: https://img.freepik.com https://res.cloudinary.com https://api.dicebear.com",
     "font-src 'self'",
-    `connect-src 'self' ${apiOrigin}${isDev ? " ws: wss:" : ""}`,
+    ["connect-src 'self'", apiOrigin, videoOrigin, videoOrigin?.replace(/^wss:/, "https:"), isDev && "ws: wss:"].filter(Boolean).join(" "),
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",
@@ -27,9 +31,8 @@ export async function proxy(request: NextRequest) {
   requestHeaders.set("Content-Security-Policy", csp);
 
   let response: NextResponse;
-  const { pathname } = request.nextUrl;
   if (pathname === "/dashboard" || pathname.startsWith("/dashboard/")) {
-    const token = await getToken({ req: request });
+    const token = await getToken({ req: request, secureCookie: !isDev });
     if (!token || token.error === "RefreshAccessTokenError") {
       const callbackUrl = encodeURIComponent(pathname);
       response = NextResponse.redirect(
@@ -44,6 +47,10 @@ export async function proxy(request: NextRequest) {
     response = NextResponse.next({ request: { headers: requestHeaders } });
   }
   response.headers.set("Content-Security-Policy", csp);
+  response.headers.set(
+    "Permissions-Policy",
+    `camera=(), microphone=${videoOrigin ? "(self)" : "()"}, geolocation=()`,
+  );
   return response;
 }
 

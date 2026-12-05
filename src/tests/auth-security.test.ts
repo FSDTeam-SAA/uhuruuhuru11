@@ -32,13 +32,13 @@ test("client session updates cannot change identity, role, or tokens", async () 
   expect(result).toEqual(token);
 });
 
-test("session responses never expose refresh tokens", async () => {
+test("public session responses expose neither backend token", async () => {
   const result = await session({
     token: { ...token },
     session: { user: {}, expires: "2099-01-01" },
   } as Parameters<typeof session>[0]);
   expect(result).not.toHaveProperty("refreshToken");
-  expect(result).toHaveProperty("accessToken", token.accessToken);
+  expect(result).not.toHaveProperty("accessToken");
 });
 
 test("failed refresh does not expose an expired access token", async () => {
@@ -46,7 +46,7 @@ test("failed refresh does not expose an expired access token", async () => {
     token: { ...token, error: "RefreshAccessTokenError" },
     session: { user: {}, expires: "2099-01-01" },
   } as Parameters<typeof session>[0]);
-  expect(result).toHaveProperty("accessToken", "");
+  expect(result).not.toHaveProperty("accessToken");
   expect(result).toHaveProperty("error", "RefreshAccessTokenError");
 });
 
