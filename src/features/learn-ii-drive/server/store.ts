@@ -1,26 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { dirname, isAbsolute } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { z } from "zod";
-
-const profileSchema = z.object({
-  name: z.string(),
-  voice: z.enum(["male", "female"]),
-  avatarId: z.string().nullable(),
-  consentVersion: z.string(),
-  consentAt: z.string(),
-  state: z.enum(["creating", "submitted", "delete_pending", "creation_unknown"]),
-});
-
-export type CoachProfile = z.infer<typeof profileSchema>;
-
-const resultSchema = z.object({
-  id: z.string(),
-  lessonId: z.string(),
-  decisionId: z.string(),
-  safe: z.union([z.literal(0), z.literal(1)]).transform(Boolean),
-  completedAt: z.string(),
-});
 
 let database: DatabaseSync | undefined;
 
@@ -28,37 +8,52 @@ export function driveStoreConfigured() {
   return Boolean(process.env.DRIVE_DB_PATH && isAbsolute(process.env.DRIVE_DB_PATH));
 }
 
+/**
+ * One SQLite file on a private persistent volume. The schema is created idempotently; older
+ * tables from the previous prototype are left untouched so existing databases keep working.
+ */
 export function driveDb() {
   if (database) return database;
   const path = process.env.DRIVE_DB_PATH;
-  if (!path || !isAbsolute(path)) throw new Error("Practice storage is unavailable.");
+  if (!path || !isAbsolute(path)) throw new Error("Lesson storage is unavailable.");
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const connection = new DatabaseSync(path);
   try {
     connection.exec(`
       PRAGMA busy_timeout = 5000;
       PRAGMA journal_mode = WAL;
+      PRAGMA foreign_keys = ON;
       CREATE TABLE IF NOT EXISTS drive_students (
         owner TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL
-      ) STRICT;
-      CREATE TABLE IF NOT EXISTS drive_coaches (
-        owner TEXT PRIMARY KEY, name TEXT NOT NULL, voice TEXT NOT NULL,
-        avatarId TEXT, consentVersion TEXT NOT NULL, consentAt TEXT NOT NULL,
-        state TEXT NOT NULL
-      ) STRICT;
-      CREATE TABLE IF NOT EXISTS drive_results (
-        owner TEXT NOT NULL, id TEXT NOT NULL, lessonId TEXT NOT NULL,
-        decisionId TEXT NOT NULL, safe INTEGER NOT NULL, completedAt TEXT NOT NULL,
-        PRIMARY KEY (owner, id)
-      ) STRICT;
-      CREATE INDEX IF NOT EXISTS drive_results_recent ON drive_results (owner, completedAt DESC);
-      CREATE TABLE IF NOT EXISTS drive_live (
-        owner TEXT PRIMARY KEY, lease TEXT NOT NULL, providerId TEXT,
-        expiresAt INTEGER NOT NULL
       ) STRICT;
       CREATE TABLE IF NOT EXISTS drive_limits (
         bucket TEXT NOT NULL, actor TEXT NOT NULL, slot INTEGER NOT NULL,
         count INTEGER NOT NULL, PRIMARY KEY (bucket, actor, slot)
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS lesson_sessions (
+        id TEXT PRIMARY KEY, owner TEXT NOT NULL, scenarioId TEXT NOT NULL,
+        scenarioVersion INTEGER NOT NULL, attempt INTEGER NOT NULL, state TEXT NOT NULL,
+        createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL,
+        completedAt TEXT, abandonedAt TEXT,
+        syncStatus TEXT, syncAttempts INTEGER NOT NULL DEFAULT 0, syncedAt TEXT
+      ) STRICT;
+      CREATE UNIQUE INDEX IF NOT EXISTS lesson_sessions_active
+        ON lesson_sessions (owner, scenarioId) WHERE completedAt IS NULL AND abandonedAt IS NULL;
+      CREATE INDEX IF NOT EXISTS lesson_sessions_owner ON lesson_sessions (owner, createdAt DESC);
+      CREATE TABLE IF NOT EXISTS lesson_decisions (
+        sessionId TEXT PRIMARY KEY REFERENCES lesson_sessions (id) ON DELETE CASCADE,
+        owner TEXT NOT NULL, choiceId TEXT NOT NULL, outcome TEXT NOT NULL, decidedAt TEXT NOT NULL,
+        explanation TEXT, explanationSource TEXT
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS lesson_messages (
+        id TEXT PRIMARY KEY,
+        sessionId TEXT NOT NULL REFERENCES lesson_sessions (id) ON DELETE CASCADE,
+        owner TEXT NOT NULL, role TEXT NOT NULL, text TEXT NOT NULL, via TEXT NOT NULL,
+        createdAt TEXT NOT NULL, seq INTEGER NOT NULL
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS lesson_messages_session ON lesson_messages (sessionId, seq);
+      CREATE TABLE IF NOT EXISTS launch_nonces (
+        jti TEXT PRIMARY KEY, expiresAt INTEGER NOT NULL
       ) STRICT;
     `);
   } catch (error) {
@@ -69,6 +64,7 @@ export function driveDb() {
   return connection;
 }
 
+/** Fixed-window rate limit shared by every server instance using the same database. */
 export function allowAction(bucket: string, actor: string, limit: number, windowMs: number) {
   const db = driveDb();
   const slot = Math.floor(Date.now() / windowMs);
@@ -87,34 +83,8 @@ export function rememberStudent(owner: string, name: string, email: string) {
   `).run(owner, name, email);
 }
 
-export function getCoach(owner: string) {
-  const row = driveDb().prepare("SELECT * FROM drive_coaches WHERE owner = ?").get(owner);
-  return row ? profileSchema.parse(row) : null;
-}
-
-export function getResults(owner: string) {
-  return z.array(resultSchema).parse(driveDb().prepare(`
-    SELECT id, lessonId, decisionId, safe, completedAt FROM drive_results
-    WHERE owner = ? ORDER BY completedAt DESC, id DESC LIMIT 20
-  `).all(owner));
-}
-
-export function saveResult(owner: string, id: string, lessonId: string, decisionId: string, safe: boolean) {
-  const db = driveDb();
-  db.prepare("INSERT OR IGNORE INTO drive_results VALUES (?, ?, ?, ?, ?, ?)")
-    .run(owner, id, lessonId, decisionId, Number(safe), new Date().toISOString());
-  return resultSchema.parse(db.prepare(`
-    SELECT id, lessonId, decisionId, safe, completedAt FROM drive_results WHERE owner = ? AND id = ?
-  `).get(owner, id));
-}
-
-export function listStudentProgress() {
-  return z.array(z.object({
-    owner: z.string(), name: z.string(), email: z.string(), attempts: z.number(),
-    latest: z.string().nullable(),
-  })).parse(driveDb().prepare(`
-    SELECT s.owner, s.name, s.email, COUNT(r.id) AS attempts, MAX(r.completedAt) AS latest
-    FROM drive_students s LEFT JOIN drive_results r ON r.owner = s.owner
-    GROUP BY s.owner ORDER BY latest DESC, s.name LIMIT 100
-  `).all());
+/** Closes the cached connection; used by tests that point DRIVE_DB_PATH at a fresh file. */
+export function closeDriveDb() {
+  database?.close();
+  database = undefined;
 }

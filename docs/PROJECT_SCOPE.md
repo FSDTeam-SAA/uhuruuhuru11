@@ -31,6 +31,9 @@ Transcribed from the accepted order page:
 
 Deliverables: working AI Coach demonstration; initial application foundation; demonstration of real-time voice interaction; client review and approval before proceeding.
 
+## December 9 feature-flow direction
+The client's *Complete Feature Flow & System Orchestration* brief (December 9, 2026) sets the current milestone: one complete Road Rage lesson, a **designated** coach shown with an approved photograph, and natural two-way voice. It explicitly places real-time animated avatars, lip sync and photo-to-avatar generation outside the baseline, and leaves the LearnWorlds launch/progress mechanism, OpenAI account and voice provider pending confirmation. Student photo upload and LiveAvatar creation from the earlier prototype were removed accordingly (recoverable from git). Rows below that conflict with this brief are superseded by it.
+
 ## Requirement classification
 | Capability | Status / implementation boundary |
 |---|---|

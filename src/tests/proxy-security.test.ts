@@ -66,20 +66,17 @@ test("admins retain dashboard access", async () => {
   expect(response.headers.get("x-middleware-next")).toBe("1");
 });
 
-test("only the enabled practice page permits microphone access and its configured LiveKit origin", async () => {
-  jest.replaceProperty(process, "env", {
-    ...process.env,
-    NODE_ENV: "production",
-    LIVEAVATAR_ENABLE_VOICE: "true",
-    LIVEAVATAR_LIVEKIT_ORIGIN: "wss://review.livekit.cloud",
-  });
+test("only lesson pages may request the microphone, and only when voice is configured", async () => {
+  jest.replaceProperty(process, "env", { ...process.env, NODE_ENV: "production", OPENAI_API_KEY: "sk-test", DRIVE_VOICE_ENABLED: "true" });
   try {
-    const practice = await proxy(new NextRequest("https://app.example.com/learn/practice"));
-    const coach = await proxy(new NextRequest("https://app.example.com/learn/coach"));
-    expect(practice.headers.get("Permissions-Policy")).toBe("camera=(), microphone=(self), geolocation=()");
-    expect(practice.headers.get("Content-Security-Policy")).toContain("wss://review.livekit.cloud");
-    expect(coach.headers.get("Permissions-Policy")).toContain("microphone=()");
-    expect(coach.headers.get("Content-Security-Policy")).not.toContain("review.livekit.cloud");
+    const lesson = await proxy(new NextRequest("https://app.example.com/learn/road-rage"));
+    const hub = await proxy(new NextRequest("https://app.example.com/learn"));
+    expect(lesson.headers.get("Permissions-Policy")).toBe("camera=(), microphone=(self), geolocation=()");
+    expect(lesson.headers.get("Content-Security-Policy")).toContain("media-src 'self' blob:");
+    expect(hub.headers.get("Permissions-Policy")).toContain("microphone=()");
+    process.env.OPENAI_API_KEY = "__REPLACE_WITH_OPENAI_API_KEY__";
+    const placeholder = await proxy(new NextRequest("https://app.example.com/learn/road-rage"));
+    expect(placeholder.headers.get("Permissions-Policy")).toContain("microphone=()");
   } finally {
     jest.restoreAllMocks();
   }

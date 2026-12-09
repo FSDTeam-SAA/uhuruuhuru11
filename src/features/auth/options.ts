@@ -4,6 +4,12 @@ import { z } from "zod";
 import { getApiUrl } from "@/lib/api-url";
 import { refreshAccessToken } from "@/features/auth/api/refresh-token.api";
 import { reviewIdentity, validateReviewCredentials } from "./review";
+import { verifyLaunchToken } from "@/features/learn-ii-drive/server/launch";
+import { consumeLaunchNonce } from "@/features/learn-ii-drive/server/lesson-store";
+import { driveStoreConfigured } from "@/features/learn-ii-drive/server/store";
+
+/** A launch session lasts one study sitting; afterwards the student relaunches from the course. */
+const launchSessionMs = 8 * 60 * 60 * 1000;
 
 const credentialsSchema = z.object({
   email: z.string().trim().email().max(254),
@@ -82,6 +88,30 @@ export const authOptions: NextAuthOptions = {
         }
       },
     }),
+    CredentialsProvider({
+      id: "learnworlds-launch",
+      name: "Course launch",
+      credentials: { token: { label: "Launch token", type: "text" } },
+      async authorize(credentials) {
+        const token = z.object({ token: z.string().min(1).max(4096) }).safeParse(credentials);
+        if (!token.success || !driveStoreConfigured()) return null;
+        const result = verifyLaunchToken(token.data.token);
+        if (!result.ok) return null;
+        const { claims } = result;
+        // Each launch link works once, so a copied or logged URL cannot be replayed.
+        if (!consumeLaunchNonce(claims.jti, claims.exp * 1000)) return null;
+        return {
+          id: claims.sub,
+          name: claims.name,
+          email: claims.email.toLowerCase(),
+          image: "",
+          role: "USER",
+          token: "",
+          refreshToken: "",
+          launch: true,
+        };
+      },
+    }),
   ],
 
   session: {
@@ -103,7 +133,12 @@ export const authOptions: NextAuthOptions = {
           refreshToken: user.refreshToken,
           accessTokenExpires: Date.now() + 60 * 60 * 1000, // Default 1 hour expiry
           ...(user.reviewProof ? { reviewProof: user.reviewProof } : {}),
+          ...(user.launch ? { launch: true, launchExpires: Date.now() + launchSessionMs } : {}),
         };
+      }
+
+      if (token.launch) {
+        return { ...token, error: Date.now() < (token.launchExpires ?? 0) ? undefined : "LaunchExpired" };
       }
 
       if (token.reviewProof) {
@@ -154,6 +189,7 @@ export const authOptions: NextAuthOptions = {
           image: token.image,
           role: token.role,
           ...(token.reviewProof ? { review: true } : {}),
+          ...(token.launch ? { launch: true } : {}),
         };
         session.error = token.error;
       }
@@ -173,7 +209,7 @@ export async function getBackendSession() {
       session: async ({ session, token }) => ({
         ...session,
         // This session projection is used only by the server's backend adapter.
-        backendToken: !token.error && !token.reviewProof ? token.accessToken : undefined,
+        backendToken: !token.error && !token.reviewProof && !token.launch ? token.accessToken : undefined,
         error: token.error,
       }),
     },

@@ -1,25 +1,52 @@
 import { getServerSession } from "next-auth";
+import { cookies } from "next/headers";
 import { cache } from "react";
 import { authOptions } from "@/features/auth/options";
 import { reviewIdentity } from "@/features/auth/review";
-import { checkEnrollment } from "./learnworlds";
+import { guestCookie, guestIdPattern, loginDisabled } from "./config";
+import { checkEnrollment, type Enrollment } from "./learnworlds";
 
-export const driveIdentity = cache(async () => {
+export type DriveStudent = {
+  id: string; name: string; email: string; image: string; role: string; owner: string;
+  review?: boolean; launch?: boolean; guest?: boolean;
+};
+
+export const driveIdentity = cache(async (): Promise<DriveStudent | null> => {
+  if (loginDisabled()) {
+    const id = (await cookies()).get(guestCookie)?.value;
+    if (!id || !guestIdPattern.test(id)) return null;
+    return { id, name: "Guest learner", email: `guest-${id}@guest.invalid`, image: "", role: "USER", owner: `guest:${id}`, guest: true };
+  }
   if (!process.env.NEXTAUTH_SECRET) return null;
   const session = await getServerSession(authOptions);
   if (!session?.user?.id || !session.user.email || session.error) return null;
   if (session.user.review && !reviewIdentity(session.user.email)) return null;
-  return {
-    ...session.user,
-    owner: `${session.user.review ? "review" : "backend"}:${session.user.id}`,
-  };
+  const kind = session.user.review ? "review" : session.user.launch ? "launch" : "backend";
+  return { ...session.user, owner: `${kind}:${session.user.id}` };
 });
+
+// Successful enrollment checks are reused briefly so every coach turn does not call LearnWorlds.
+// Negative or unavailable results are never cached, so a newly enrolled student is not blocked.
+const enrollmentTtlMs = 5 * 60_000;
+const enrolledUntil = new Map<string, number>();
+
+export async function studentAccess(student: DriveStudent): Promise<Enrollment | "review"> {
+  if (student.review) return "review";
+  if (student.guest) return "enrolled";
+  // A launch session was opened from a verified, course-bound signed launch link.
+  if (student.launch) return "enrolled";
+  const key = student.email.toLowerCase();
+  if ((enrolledUntil.get(key) ?? 0) > Date.now()) return "enrolled";
+  const result = await checkEnrollment(student.email);
+  if (result === "enrolled") enrolledUntil.set(key, Date.now() + enrollmentTtlMs);
+  else enrolledUntil.delete(key);
+  return result;
+}
 
 export const learningAccess = cache(async () => {
   const student = await driveIdentity();
   if (!student) return { student, access: "signed-out" } as const;
-  const access = student.review ? "review" : await checkEnrollment(student.email);
-  return { student, access };
+  return { student, access: await studentAccess(student) };
 });
 
 export function sameOrigin(request: Request) {

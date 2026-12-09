@@ -1,121 +1,108 @@
 import Image from "next/image";
-import Link from "next/link";
 import { redirect } from "next/navigation";
-import { ArrowRight, BookOpen, History, UserRound } from "lucide-react";
+import { ArrowRight, CircleCheck, Clock, History, PlayCircle, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { DocumentLink } from "@/features/learn-ii-drive/document-link";
-import { roadRageSample } from "@/features/learn-ii-drive/road-rage-sample";
+import { methodology, methodologyStep } from "@/features/learn-ii-drive/lesson-machine";
+import { listScenarios } from "@/features/learn-ii-drive/scenarios";
 import { learningAccess } from "@/features/learn-ii-drive/server/access";
-import { academyLinks } from "@/features/learn-ii-drive/server/learnworlds";
-import { avatarCreationEnabled } from "@/features/learn-ii-drive/server/liveavatar";
-import { voiceEnabled } from "@/features/learn-ii-drive/voice-config";
-import { driveStoreConfigured, getCoach, getResults } from "@/features/learn-ii-drive/server/store";
+import { findActiveSession, studentHistory } from "@/features/learn-ii-drive/server/lesson-store";
+import { driveStoreConfigured } from "@/features/learn-ii-drive/server/store";
+import { AccessProblem } from "@/features/learn-ii-drive/ui/access-problem";
+import { OutcomeBadge } from "@/features/learn-ii-drive/ui/lesson-panels";
+import { StatusScreen } from "@/features/learn-ii-drive/ui/status-screen";
 
-const formatDate = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" });
+export const metadata = { title: "My lessons | LEARN II DRIVE" };
+const formatDate = new Intl.DateTimeFormat("en-US", { dateStyle: "medium" });
 
-export default async function LearningPage() {
+export default async function LearningHub() {
   const { student, access } = await learningAccess();
-  if (!student) redirect("/login");
-  const { checkout, course, school } = academyLinks();
-  if (access !== "review" && access !== "enrolled") {
-    return (
-      <section className="grid max-w-xl gap-5">
-        <h1 className="text-3xl font-bold tracking-tight">Course access</h1>
-        <Card className="gap-4 p-5 sm:p-7">
-          <p className="leading-relaxed text-muted-foreground">{access === "not-enrolled"
-            ? "An active LEARN II DRIVE enrollment is required. Use the same email at the academy checkout."
-            : "Your enrollment could not be verified. Try again or contact the academy."}</p>
-          <div className="flex flex-wrap gap-3">
-            {access === "not-enrolled" && checkout ? <Button asChild className="min-h-12"><Link href={checkout}>Go to academy checkout <ArrowRight aria-hidden="true" /></Link></Button> :
-              <Button disabled className="min-h-12">Go to academy checkout</Button>}
-            {school ? <Button asChild variant="outline" className="min-h-12"><Link href={school}>Visit the academy</Link></Button> :
-              <Button variant="outline" disabled className="min-h-12">Visit the academy</Button>}
-          </div>
-        </Card>
-      </section>
-    );
+  if (!student) redirect("/login?callbackUrl=%2Flearn");
+  if (access !== "review" && access !== "enrolled") return <AccessProblem access={access} />;
+  if (!driveStoreConfigured()) {
+    return <StatusScreen title="Lessons are temporarily unavailable"><p>Lesson storage isn&apos;t configured on this server. Please contact the academy.</p></StatusScreen>;
   }
-  if (!driveStoreConfigured()) return <h1 className="text-2xl font-bold">Practice storage is unavailable</h1>;
 
-  let coach;
-  let results;
+  let lessons;
   try {
-    coach = getCoach(student.owner);
-    results = getResults(student.owner);
+    lessons = listScenarios().map((scenario) => ({
+      scenario,
+      active: findActiveSession(student.owner, scenario.id),
+      history: studentHistory(student.owner, scenario.id),
+    }));
   } catch {
-    return <h1 className="text-2xl font-bold">Practice history is temporarily unavailable</h1>;
+    return <StatusScreen icon="refresh" title="Your lessons couldn't load" actions={<Button asChild className="min-h-12"><DocumentLink href="/learn">Try again</DocumentLink></Button>}><p>Please try again in a moment.</p></StatusScreen>;
   }
+
   return (
-    <div className="grid gap-8">
-      <div className="flex flex-wrap items-end justify-between gap-4">
+    <div className="grid gap-10">
+      <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">Your learning</h1>
-          <p className="mt-2 break-words text-muted-foreground">Welcome, {student.name}.</p>
+          <p className="eyebrow">My lessons</p>
+          <h1 className="mt-2 text-3xl font-extrabold sm:text-4xl">{student.guest ? "Your lessons" : <>Welcome back, {student.name.split(" ")[0]}</>}</h1>
+          <p className="mt-2 text-muted-foreground">Pick up where you left off, or practice a lesson again.</p>
         </div>
-        {access === "review" && <span className="rounded-full border border-primary/40 bg-primary/10 px-3 py-1 text-sm text-primary">Private review access</span>}
+        {student.review && <span className="rounded-full border border-gold/40 bg-gold/10 px-3 py-1 text-sm text-gold">Review access</span>}
       </div>
-      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-        <Card className="gap-0 overflow-hidden p-0">
-          <div className="relative aspect-video overflow-hidden bg-muted">
-            <Image src={roadRageSample.image} alt={roadRageSample.imageAlt} fill sizes="(min-width: 1024px) 60vw, 100vw" className="object-cover" />
-          </div>
-          <div className="grid gap-3 p-5 sm:p-6">
-            <div><h2 className="text-2xl font-semibold">Road Rage</h2><p className="mt-1 font-medium text-primary">{roadRageSample.subtitle}</p></div>
-            <p className="leading-relaxed text-muted-foreground">{roadRageSample.tagline} Practice responding calmly when a driver follows too closely.</p>
-            <Button asChild className="mt-2 min-h-12 sm:justify-self-start">
-              <DocumentLink href="/learn/practice">Open practice <ArrowRight aria-hidden="true" /></DocumentLink>
-            </Button>
-          </div>
-        </Card>
-        <div className="grid gap-5">
-          <Card className="gap-3 p-5 sm:p-6">
-            <h2 className="text-xl font-semibold">Coach chat</h2>
-            <p className="text-muted-foreground">{voiceEnabled() ? "Discuss your decision by message, image, or voice." : "Message, image, and voice controls are visible in practice. Live replies require a connection."}</p>
-            <Button asChild variant="outline" className="min-h-11 self-start"><DocumentLink href="/learn/practice">Open coach chat</DocumentLink></Button>
-          </Card>
-          <Card className="gap-4 p-5 sm:p-6">
-            <h2 className="flex items-center gap-3 text-xl font-semibold"><UserRound aria-hidden="true" className="size-5 text-primary" /> My coach</h2>
-            <p className="break-words leading-relaxed text-muted-foreground">{coach ? coach.name : avatarCreationEnabled() ? "Use an authorized photo and choose a name and voice for your coach." : "Coach creation is unavailable in this environment. Practice is available now."}</p>
-            <Button asChild variant="outline" className="min-h-12 self-start">
-              <Link href="/learn/coach">{coach ? "View my coach" : avatarCreationEnabled() ? "Create my coach" : "Preview coach setup"} <ArrowRight aria-hidden="true" /></Link>
-            </Button>
-          </Card>
-          <Card className="gap-3 p-5 sm:p-6">
-            <h2 className="text-xl font-semibold">Your progress</h2>
-            <p className="text-muted-foreground">{results.length ? `Latest decision: ${results[0].safe ? "Safe decision" : "Review recommended"}` : "Complete a practice decision to start your history."}</p>
-            <a href="#progress" className="inline-flex min-h-11 w-fit items-center text-primary underline underline-offset-4">View practice history</a>
-          </Card>
-          <Card className="gap-4 p-5 sm:p-6">
-              <h2 className="flex items-center gap-3 text-xl font-semibold"><BookOpen aria-hidden="true" className="size-5 text-primary" /> Academy course</h2>
-              {course && access === "enrolled" ? <Button asChild variant="outline" className="min-h-12 self-start"><Link href={course}>Open course in LearnWorlds</Link></Button> :
-                <Button variant="outline" disabled className="min-h-12 self-start">Open course in LearnWorlds</Button>}
-              {access === "review" && <>
-                <Button variant="outline" disabled className="min-h-11 self-start">Go to academy checkout</Button>
-                <p className="text-sm text-muted-foreground">Course access and checkout are disabled for review accounts.</p>
-                <Link href="/learn/review" className="inline-flex min-h-11 w-fit items-center text-primary underline underline-offset-4">Preview student management</Link>
-              </>}
-          </Card>
-        </div>
-      </div>
-      <section id="progress" className="scroll-mt-6">
-        <h2 className="mb-4 flex items-center gap-3 text-xl font-semibold"><History aria-hidden="true" className="size-5 text-primary" /> Practice history</h2>
-        <Card className="p-5 sm:p-6">
-          {results.length ? (
-            <ul className="divide-y" aria-label="Most recent practice decisions">
-              {results.map(({ id, completedAt, safe }) => (
-                <li key={id} className="flex flex-wrap items-center justify-between gap-2 py-3 first:pt-0 last:pb-0">
-                  <div>
-                    <p className="font-medium">Road Rage</p>
-                    <time className="text-sm text-muted-foreground" dateTime={completedAt}>{formatDate.format(new Date(completedAt))}</time>
+
+      {lessons.map(({ scenario, active, history }) => {
+        const completed = history.filter((entry) => entry.completedAt);
+        const step = active ? methodologyStep(active.state) : 0;
+        return (
+          <section key={scenario.id} aria-labelledby={`lesson-${scenario.id}`} className="grid gap-6">
+            <article className="grid overflow-hidden panel md:grid-cols-[1.1fr_1fr]">
+              <div className="relative aspect-video md:aspect-auto md:min-h-80">
+                <Image src={scenario.media.poster} alt={scenario.media.alt} fill priority sizes="(min-width: 768px) 55vw, 100vw" className="object-cover" />
+                <div className="absolute inset-0 bg-gradient-to-t from-card/90 to-transparent md:bg-gradient-to-r md:from-transparent md:to-card/60" />
+              </div>
+              <div className="grid content-center gap-4 p-6 sm:p-8">
+                <p className="flex items-center gap-2 text-sm text-muted-foreground"><Clock aria-hidden="true" className="size-4" /> {scenario.estimatedMinutes} min · Interactive lesson</p>
+                <div>
+                  <h2 id={`lesson-${scenario.id}`} className="text-3xl font-extrabold">{scenario.title}</h2>
+                  <p className="mt-1 font-semibold text-gold">{scenario.subtitle}</p>
+                </div>
+                <p className="leading-relaxed text-muted-foreground">{scenario.tagline}</p>
+                {active ? (
+                  <div className="grid gap-2">
+                    <p className="text-sm">In progress · <span className="font-semibold">Step {step + 1} of 5: {methodology[step].label}</span></p>
+                    <div className="flex gap-1">{methodology.map((item, index) => <span key={item.key} className={`h-1.5 flex-1 rounded-full ${index < step ? "bg-emerald" : index === step ? "bg-gold" : "bg-white/10"}`} />)}</div>
                   </div>
-                  <span className={safe ? "text-(--drive-success)" : "text-(--drive-warning)"}>{safe ? "Safe decision" : "Review recommended"}</span>
-                </li>
-              ))}
-            </ul>
-          ) : <p className="text-muted-foreground">Your completed practice decisions will appear here.</p>}
-        </Card>
-      </section>
+                ) : completed.length > 0 ? (
+                  <p className="flex items-center gap-2 text-sm text-emerald"><CircleCheck aria-hidden="true" className="size-4" /> Completed {completed.length} {completed.length === 1 ? "time" : "times"}</p>
+                ) : null}
+                <Button asChild className="min-h-12 px-6 text-base font-semibold sm:justify-self-start">
+                  <DocumentLink href={`/learn/${scenario.id}`}>
+                    {active ? <><PlayCircle aria-hidden="true" /> Continue lesson</> : completed.length ? <><RotateCcw aria-hidden="true" /> Practice again</> : <>Start lesson <ArrowRight aria-hidden="true" /></>}
+                  </DocumentLink>
+                </Button>
+              </div>
+            </article>
+
+            <div className="grid gap-3">
+              <h2 className="flex items-center gap-2 text-lg font-bold"><History aria-hidden="true" className="size-5 text-gold" /> Your attempts</h2>
+              {history.length ? (
+                <ul className="divide-y divide-border overflow-hidden panel">
+                  {history.map((entry) => (
+                    <li key={entry.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
+                      <div>
+                        <p className="font-semibold">Attempt {entry.attempt}</p>
+                        <p className="text-sm text-muted-foreground">
+                          {entry.completedAt ? <>Completed <time dateTime={entry.completedAt}>{formatDate.format(new Date(entry.completedAt))}</time></> : `In progress · ${methodology[methodologyStep(entry.state)].label}`}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {entry.outcome && <OutcomeBadge outcome={entry.outcome} />}
+                        {entry.completedAt && entry.syncStatus === "synced" && <span className="text-xs text-emerald">Synced to course</span>}
+                        {entry.completedAt && (entry.syncStatus === "failed" || entry.syncStatus === "pending") && <span className="text-xs text-warning">Course sync pending</span>}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              ) : <p className="rounded-2xl border border-dashed border-border p-5 text-sm text-muted-foreground">Your attempts will appear here after you start the lesson.</p>}
+            </div>
+          </section>
+        );
+      })}
     </div>
   );
 }

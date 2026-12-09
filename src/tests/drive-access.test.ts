@@ -1,8 +1,7 @@
 /** @jest-environment node */
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { validateReviewCredentials } from "@/features/auth/review";
-import { academyLinks, checkEnrollment } from "@/features/learn-ii-drive/server/learnworlds";
-import { connectLiveSession, issueLiveToken } from "@/features/learn-ii-drive/server/liveavatar";
+import { academyLinks, checkEnrollment, syncCompletion } from "@/features/learn-ii-drive/server/learnworlds";
 
 const school = "https://school.example";
 const studentEmail = "student@example.test";
@@ -12,7 +11,6 @@ beforeEach(() => {
   jest.replaceProperty(process, "env", {
     ...process.env,
     NEXTAUTH_SECRET: "test-only",
-    LIVEAVATAR_SANDBOX: "true",
     LEARNWORLDS_SCHOOL_URL: school,
     LEARNWORLDS_CLIENT_ID: "test-client",
     LEARNWORLDS_ACCESS_TOKEN: "test-token",
@@ -86,30 +84,32 @@ test("an expired enrollment and a malformed provider response fail closed", asyn
   expect(await checkEnrollment(studentEmail)).toBe("unavailable");
 });
 
-test("the voice connector returns only the scoped browser credential and rejects unexpected transports", async () => {
-  const sessionId = "362b089d-18d5-4ba1-9fc1-7066d531202b";
-  const avatarId = "edda338f-aeb4-422d-94fd-e03fbca65144";
-  process.env.LIVEAVATAR_API_KEY = "liveavatar-server-test-key";
-  process.env.LIVEAVATAR_OPENAI_SECRET_ID = "de440069-cf20-4c89-aa14-200cd803c54a";
-  process.env.LIVEAVATAR_ROAD_RAGE_CONTEXT_ID = "72381749-e529-47c5-bdc4-4ac26d5933ce";
-  process.env.LIVEAVATAR_LIVEKIT_ORIGIN = "wss://practice.example";
-  const room = {
-    session_id: sessionId, livekit_url: "wss://practice.example",
-    livekit_client_token: "browser-ticket", livekit_agent_token: "server-agent-ticket",
-    max_session_duration: 180,
-  };
-  jest.mocked(fetch)
-    .mockResolvedValueOnce(Response.json({ code: 100, data: { session_id: sessionId, session_token: "internal-ticket" } }))
-    .mockResolvedValueOnce(Response.json({ code: 100, data: room }))
-    .mockResolvedValueOnce(Response.json({ code: 100, data: { ...room, livekit_url: "wss://unexpected.example" } }));
-  const ticket = await issueLiveToken(avatarId, "female");
-  const request = jest.mocked(fetch).mock.calls[0]?.[1];
-  expect(new Headers(request?.headers).get("X-API-KEY")).toBe("liveavatar-server-test-key");
-  expect(JSON.parse(String(request?.body))).toMatchObject({
-    avatar_id: avatarId, is_sandbox: true, max_session_duration: 180, mode: "LITE",
-    openai_realtime_config: { voice: "shimmer", model: "gpt-realtime" },
-  });
-  expect(await connectLiveSession(ticket)).toEqual({ url: room.livekit_url, token: "browser-ticket", expiresAt: expect.any(Number) });
-  expect(new Headers(jest.mocked(fetch).mock.calls[1]?.[1]?.headers).get("X-API-KEY")).toBeNull();
-  await expect(connectLiveSession(ticket)).rejects.toThrow("Unexpected LiveAvatar session transport.");
+const completion = {
+  sessionId: "0b7c3e43-6f2a-4c55-9f2e-2a3b0d0f1a11",
+  scenarioId: "road-rage",
+  student: { reference: "backend:1", email: studentEmail, name: "Test learner" },
+  outcome: "safer" as const,
+  completedAt: "2026-12-09T10:00:00.000Z",
+};
+
+test("completion sync reports not_configured instead of pretending to sync", async () => {
+  delete process.env.LEARNWORLDS_COMPLETION_WEBHOOK_URL;
+  expect(await syncCompletion(completion)).toBe("not_configured");
+  process.env.LEARNWORLDS_COMPLETION_WEBHOOK_URL = "http://insecure.example/hook";
+  process.env.LEARNWORLDS_COMPLETION_WEBHOOK_SECRET = "hook-secret";
+  expect(await syncCompletion(completion)).toBe("not_configured");
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+test("completion sync signs the body, sends an idempotency key and reports failures", async () => {
+  process.env.LEARNWORLDS_COMPLETION_WEBHOOK_URL = "https://hooks.example/complete";
+  process.env.LEARNWORLDS_COMPLETION_WEBHOOK_SECRET = "hook-secret";
+  jest.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 204 })).mockResolvedValueOnce(new Response(null, { status: 500 }));
+  expect(await syncCompletion(completion)).toBe("synced");
+  const init = jest.mocked(fetch).mock.calls[0]?.[1];
+  const headers = new Headers(init?.headers);
+  const expected = createHmac("sha256", "hook-secret").update(String(init?.body)).digest("hex");
+  expect(headers.get("Idempotency-Key")).toBe(completion.sessionId);
+  expect(headers.get("X-Learn-II-Drive-Signature")).toBe(`sha256=${expected}`);
+  expect(await syncCompletion(completion)).toBe("failed");
 });

@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { z } from "zod";
 
 function secureUrl(value: string | undefined) {
@@ -68,4 +69,40 @@ export async function checkEnrollment(email: string): Promise<Enrollment> {
     return "unavailable";
   }
   return "unavailable";
+}
+
+/**
+ * Completion sync. PENDING CONFIRMATION: the supported LearnWorlds progress mechanism is not yet
+ * agreed, so completion is delivered to a configurable HTTPS webhook (for example an academy
+ * automation that marks the LearnWorlds unit complete). The body is signed with a shared secret
+ * and carries an idempotency key so retries are safe on the receiving side.
+ */
+export type CompletionEvent = {
+  sessionId: string;
+  scenarioId: string;
+  student: { reference: string; email: string; name: string };
+  outcome: "safer" | "risky" | null;
+  completedAt: string;
+};
+
+export async function syncCompletion(event: CompletionEvent): Promise<"synced" | "failed" | "not_configured"> {
+  const url = secureUrl(process.env.LEARNWORLDS_COMPLETION_WEBHOOK_URL);
+  const secret = process.env.LEARNWORLDS_COMPLETION_WEBHOOK_SECRET?.trim();
+  if (!url || !secret || secret.startsWith("__REPLACE")) return "not_configured";
+  const body = JSON.stringify({ type: "lesson.completed", courseId: process.env.LEARNWORLDS_COURSE_ID ?? null, ...event });
+  const signature = createHmac("sha256", secret).update(body).digest("hex");
+  try {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Idempotency-Key": event.sessionId,
+        "X-Learn-II-Drive-Signature": `sha256=${signature}`,
+      },
+      body, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(lookupTimeout),
+    });
+    return response.ok ? "synced" : "failed";
+  } catch {
+    return "failed";
+  }
 }

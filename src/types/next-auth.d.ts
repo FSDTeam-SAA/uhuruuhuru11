@@ -10,8 +10,9 @@ declare module "next-auth" {
       image: string;
       role: "admin" | "user" | string;
       review?: boolean;
+      launch?: boolean;
     };
-    error?: "RefreshAccessTokenError" | "ReviewAccessExpired";
+    error?: "RefreshAccessTokenError" | "ReviewAccessExpired" | "LaunchExpired";
   }
 
   interface User {
@@ -23,6 +24,7 @@ declare module "next-auth" {
     token: string;
     refreshToken: string;
     reviewProof?: string;
+    launch?: boolean;
   }
 }
 
@@ -37,6 +39,8 @@ declare module "next-auth/jwt" {
     refreshToken: string;
     accessTokenExpires: number;
     reviewProof?: string;
-    error?: "RefreshAccessTokenError" | "ReviewAccessExpired";
+    launch?: boolean;
+    launchExpires?: number;
+    error?: "RefreshAccessTokenError" | "ReviewAccessExpired" | "LaunchExpired";
   }
 }

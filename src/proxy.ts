@@ -1,15 +1,16 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { getToken } from "next-auth/jwt";
-import { liveKitOrigin } from "@/features/learn-ii-drive/livekit-origin";
-import { voiceEnabled } from "@/features/learn-ii-drive/voice-config";
+import { guestCookie, guestIdPattern, loginDisabled, voiceEnabled } from "@/features/learn-ii-drive/server/config";
+
+/** Interactive lesson pages are the only place the microphone may be requested. */
+const lessonPage = /^\/learn\/[a-z0-9-]{1,40}\/?$/;
 
 export async function proxy(request: NextRequest) {
   const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
   const isDev = process.env.NODE_ENV !== "production";
   const { pathname } = request.nextUrl;
-  const videoOrigin = pathname === "/learn/practice" && process.env.LIVEAVATAR_ENABLE_VOICE === "true"
-    ? liveKitOrigin() : undefined;
+  const microphone = lessonPage.test(pathname) && voiceEnabled();
   const apiOrigin = process.env.NEXT_PUBLIC_API_URL
     ? new URL(process.env.NEXT_PUBLIC_API_URL).origin
     : "";
@@ -20,7 +21,9 @@ export async function proxy(request: NextRequest) {
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob: https://img.freepik.com https://res.cloudinary.com https://api.dicebear.com",
     "font-src 'self'",
-    ["connect-src 'self'", apiOrigin, videoOrigin, videoOrigin?.replace(/^wss:/, "https:"), isDev && "ws: wss:"].filter(Boolean).join(" "),
+    // Coach replies play from same-origin blob URLs.
+    "media-src 'self' blob:",
+    ["connect-src 'self'", apiOrigin, isDev && "ws: wss:"].filter(Boolean).join(" "),
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",
@@ -28,6 +31,13 @@ export async function proxy(request: NextRequest) {
     ...(!isDev ? ["upgrade-insecure-requests"] : []),
   ].join("; ");
   const requestHeaders = new Headers(request.headers);
+  // Demo mode: give every new browser an anonymous id before any page renders.
+  const existing = request.cookies.get(guestCookie)?.value;
+  const newGuest = loginDisabled() && !(existing && guestIdPattern.test(existing)) ? crypto.randomUUID() : undefined;
+  if (newGuest) {
+    const rest = request.headers.get("cookie")?.split(";").filter((part) => !part.trim().startsWith(`${guestCookie}=`)) ?? [];
+    requestHeaders.set("cookie", [...rest, `${guestCookie}=${newGuest}`].join(";"));
+  }
   requestHeaders.set("x-nonce", nonce);
   requestHeaders.set("Content-Security-Policy", csp);
 
@@ -47,10 +57,13 @@ export async function proxy(request: NextRequest) {
   } else {
     response = NextResponse.next({ request: { headers: requestHeaders } });
   }
+  if (newGuest) {
+    response.cookies.set(guestCookie, newGuest, { httpOnly: true, sameSite: "lax", secure: !isDev, path: "/", maxAge: 60 * 60 * 24 * 90 });
+  }
   response.headers.set("Content-Security-Policy", csp);
   response.headers.set(
     "Permissions-Policy",
-    `camera=(), microphone=${videoOrigin || (pathname === "/learn/practice" && voiceEnabled()) ? "(self)" : "()"}, geolocation=()`,
+    `camera=(), microphone=${microphone ? "(self)" : "()"}, geolocation=()`,
   );
   return response;
 }

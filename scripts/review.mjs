@@ -25,8 +25,6 @@ const environment = {
     codeSha256: createHash("sha256").update(reviewCode).digest("hex"),
     expiresAt,
   }]),
-  LIVEAVATAR_ENABLE_CREATION: "false",
-  LIVEAVATAR_ENABLE_VOICE: "false",
   LEARNWORLDS_SCHOOL_URL: "",
 };
 
