@@ -20,6 +20,8 @@ import { StatusScreen } from "./status-screen";
 import { DocumentLink } from "../document-link";
 import { useCoachAudio } from "./use-coach-audio";
 
+const staleSession = (failure: LessonRequestError) => failure.code === "session-not-found" || failure.code === "session-restarted";
+
 type Pending = "event" | "decide" | "explanation" | "complete" | "restart" | null;
 
 type Props = {
@@ -52,7 +54,9 @@ export function LessonExperience({ scenario, coach, initial, coachEnabled, voice
   const base = `/api/lessons/sessions/${session.id}`;
 
   const fail = useCallback((failure: unknown) => {
-    if (failure instanceof LessonRequestError && (failure.status === 401 || failure.code === "not-enrolled")) {
+    // Expired login, no enrollment, or a session this server no longer has (e.g. a tab left open
+    // across a redeploy): retrying cannot help, so show a screen with the one action that can.
+    if (failure instanceof LessonRequestError && (failure.status === 401 || failure.code === "not-enrolled" || staleSession(failure))) {
       setFatal(failure);
       return;
     }
@@ -110,6 +114,16 @@ export function LessonExperience({ scenario, coach, initial, coachEnabled, voice
   function talkToCoach() {
     coachPanel.current?.scrollIntoView({ behavior: "smooth", block: "start" });
     coachPanel.current?.focus({ preventScroll: true });
+  }
+
+  if (fatal && staleSession(fatal)) {
+    return (
+      <StatusScreen icon="refresh" title="This lesson page is out of date" actions={
+        <Button className="min-h-12" onClick={() => window.location.reload()}><RotateCcw aria-hidden="true" /> Reload the lesson</Button>
+      }>
+        <p>The lesson was updated or restarted since this page was opened. Reload to continue from your latest saved step.</p>
+      </StatusScreen>
+    );
   }
 
   if (fatal) {

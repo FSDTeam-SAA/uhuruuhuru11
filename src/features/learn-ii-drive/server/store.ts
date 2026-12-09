@@ -1,4 +1,4 @@
-import { neon } from "@neondatabase/serverless";
+import { neon, type NeonQueryFunction } from "@neondatabase/serverless";
 import { envValue } from "./config";
 
 /**
@@ -10,6 +10,7 @@ import { envValue } from "./config";
 export type QueryRows = (text: string, params?: unknown[]) => Promise<Record<string, unknown>[]>;
 
 let testDatabase: QueryRows | undefined;
+let neonSql: NeonQueryFunction<false, false> | undefined;
 let neonQuery: QueryRows | undefined;
 let schemaReady: Promise<void> | undefined;
 
@@ -33,6 +34,7 @@ function rawQuery(): QueryRows {
   if (!url) throw new Error("Lesson storage is unavailable.");
   if (!neonQuery) {
     const sql = neon(url);
+    neonSql = sql;
     neonQuery = (text, params = []) => sql.query(text, params) as Promise<Record<string, unknown>[]>;
   }
   return neonQuery;
@@ -75,7 +77,9 @@ const schema = [
 function ensureSchema() {
   schemaReady ??= (async () => {
     const run = rawQuery();
-    for (const statement of schema) await run(statement);
+    // On Neon all statements go in one HTTP round trip, so a cold server instance starts quickly.
+    if (neonSql && !testDatabase) await neonSql.transaction(schema.map((statement) => neonSql!.query(statement)));
+    else for (const statement of schema) await run(statement);
   })().catch((error: unknown) => {
     schemaReady = undefined;
     throw error;
