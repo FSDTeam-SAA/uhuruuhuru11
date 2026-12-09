@@ -8,6 +8,8 @@ import { DocumentLink } from "@/features/learn-ii-drive/document-link";
 import { roadRageSample } from "@/features/learn-ii-drive/road-rage-sample";
 import { learningAccess } from "@/features/learn-ii-drive/server/access";
 import { academyLinks } from "@/features/learn-ii-drive/server/learnworlds";
+import { avatarCreationEnabled } from "@/features/learn-ii-drive/server/liveavatar";
+import { voiceEnabled } from "@/features/learn-ii-drive/voice-config";
 import { driveStoreConfigured, getCoach, getResults } from "@/features/learn-ii-drive/server/store";
 
 const formatDate = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" });
@@ -25,8 +27,10 @@ export default async function LearningPage() {
             ? "An active LEARN II DRIVE enrollment is required. Use the same email at the academy checkout."
             : "Your enrollment could not be verified. Try again or contact the academy."}</p>
           <div className="flex flex-wrap gap-3">
-            {access === "not-enrolled" && checkout && <Button asChild className="min-h-12"><Link href={checkout}>Go to academy checkout <ArrowRight aria-hidden="true" /></Link></Button>}
-            {school && <Button asChild variant="outline" className="min-h-12"><Link href={school}>Visit the academy</Link></Button>}
+            {access === "not-enrolled" && checkout ? <Button asChild className="min-h-12"><Link href={checkout}>Go to academy checkout <ArrowRight aria-hidden="true" /></Link></Button> :
+              <Button disabled className="min-h-12">Go to academy checkout</Button>}
+            {school ? <Button asChild variant="outline" className="min-h-12"><Link href={school}>Visit the academy</Link></Button> :
+              <Button variant="outline" disabled className="min-h-12">Visit the academy</Button>}
           </div>
         </Card>
       </section>
@@ -65,19 +69,33 @@ export default async function LearningPage() {
           </div>
         </Card>
         <div className="grid gap-5">
+          <Card className="gap-3 p-5 sm:p-6">
+            <h2 className="text-xl font-semibold">Coach chat</h2>
+            <p className="text-muted-foreground">{voiceEnabled() ? "Discuss your decision by message, image, or voice." : "Message, image, and voice controls are visible in practice. Live replies require a connection."}</p>
+            <Button asChild variant="outline" className="min-h-11 self-start"><DocumentLink href="/learn/practice">Open coach chat</DocumentLink></Button>
+          </Card>
           <Card className="gap-4 p-5 sm:p-6">
             <h2 className="flex items-center gap-3 text-xl font-semibold"><UserRound aria-hidden="true" className="size-5 text-primary" /> My coach</h2>
-            <p className="break-words leading-relaxed text-muted-foreground">{coach ? coach.name : "Use an authorized photo and choose a name and voice for your coach."}</p>
+            <p className="break-words leading-relaxed text-muted-foreground">{coach ? coach.name : avatarCreationEnabled() ? "Use an authorized photo and choose a name and voice for your coach." : "Coach creation is unavailable in this environment. Practice is available now."}</p>
             <Button asChild variant="outline" className="min-h-12 self-start">
-              <Link href="/learn/coach">{coach ? "View my coach" : "Create my coach"} <ArrowRight aria-hidden="true" /></Link>
+              <Link href="/learn/coach">{coach ? "View my coach" : avatarCreationEnabled() ? "Create my coach" : "Preview coach setup"} <ArrowRight aria-hidden="true" /></Link>
             </Button>
           </Card>
-          {course && access === "enrolled" && (
-            <Card className="gap-4 p-5 sm:p-6">
+          <Card className="gap-3 p-5 sm:p-6">
+            <h2 className="text-xl font-semibold">Your progress</h2>
+            <p className="text-muted-foreground">{results.length ? `Latest decision: ${results[0].safe ? "Safe decision" : "Review recommended"}` : "Complete a practice decision to start your history."}</p>
+            <a href="#progress" className="inline-flex min-h-11 w-fit items-center text-primary underline underline-offset-4">View practice history</a>
+          </Card>
+          <Card className="gap-4 p-5 sm:p-6">
               <h2 className="flex items-center gap-3 text-xl font-semibold"><BookOpen aria-hidden="true" className="size-5 text-primary" /> Academy course</h2>
-              <Button asChild variant="outline" className="min-h-12 self-start"><Link href={course}>Open course in LearnWorlds</Link></Button>
-            </Card>
-          )}
+              {course && access === "enrolled" ? <Button asChild variant="outline" className="min-h-12 self-start"><Link href={course}>Open course in LearnWorlds</Link></Button> :
+                <Button variant="outline" disabled className="min-h-12 self-start">Open course in LearnWorlds</Button>}
+              {access === "review" && <>
+                <Button variant="outline" disabled className="min-h-11 self-start">Go to academy checkout</Button>
+                <p className="text-sm text-muted-foreground">Course access and checkout are disabled for review accounts.</p>
+                <Link href="/learn/review" className="inline-flex min-h-11 w-fit items-center text-primary underline underline-offset-4">Preview student management</Link>
+              </>}
+          </Card>
         </div>
       </div>
       <section id="progress" className="scroll-mt-6">

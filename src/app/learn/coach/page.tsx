@@ -11,5 +11,5 @@ export default async function CoachPage() {
   if (!driveStoreConfigured()) redirect("/learn");
   const canCreate = access === "review" || access === "enrolled";
   if (!canCreate && !getCoach(student.owner)) redirect("/learn");
-  return <StudentCoach initial={await coachView(student.owner)} enabled={canCreate && avatarCreationEnabled()} />;
+  return <StudentCoach initial={await coachView(student.owner)} enabled={canCreate && avatarCreationEnabled()} review={access === "review"} />;
 }

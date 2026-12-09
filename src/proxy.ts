@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { getToken } from "next-auth/jwt";
 import { liveKitOrigin } from "@/features/learn-ii-drive/livekit-origin";
+import { voiceEnabled } from "@/features/learn-ii-drive/voice-config";
 
 export async function proxy(request: NextRequest) {
   const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
@@ -49,7 +50,7 @@ export async function proxy(request: NextRequest) {
   response.headers.set("Content-Security-Policy", csp);
   response.headers.set(
     "Permissions-Policy",
-    `camera=(), microphone=${videoOrigin ? "(self)" : "()"}, geolocation=()`,
+    `camera=(), microphone=${videoOrigin || (pathname === "/learn/practice" && voiceEnabled()) ? "(self)" : "()"}, geolocation=()`,
   );
   return response;
 }

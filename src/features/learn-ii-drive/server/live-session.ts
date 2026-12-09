@@ -3,8 +3,9 @@ import { z } from "zod";
 import { DriveError } from "./http";
 import { avatarStatus, connectLiveSession, issueLiveToken, liveDurationSeconds, stopLiveSession } from "./liveavatar";
 import { allowAction, driveDb, getCoach } from "./store";
+import { hangUpVoice } from "./openai-voice";
 
-const liveLease = z.object({ providerId: z.uuid().nullable() });
+const liveLease = z.object({ providerId: z.union([z.uuid(), z.string().regex(/^openai:[\w-]{1,128}$/)]).nullable() });
 const reservationMs = (liveDurationSeconds + 90) * 1000;
 
 export async function beginLive(owner: string) {
@@ -50,6 +51,7 @@ export async function endLive(owner: string, lease: string) {
   const row = db.prepare("SELECT providerId FROM drive_live WHERE owner = ? AND lease = ?").get(owner, lease);
   if (!row) return;
   const { providerId } = liveLease.parse(row);
-  if (providerId) await stopLiveSession(providerId);
+  if (providerId?.startsWith("openai:")) await hangUpVoice(providerId.slice("openai:".length));
+  else if (providerId) await stopLiveSession(providerId);
   db.prepare("DELETE FROM drive_live WHERE owner = ? AND lease = ?").run(owner, lease);
 }

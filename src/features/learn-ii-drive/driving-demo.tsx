@@ -13,6 +13,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { CoachSetup } from "./coach-setup";
+import { VoiceCoach } from "./voice-coach";
 import { roadRageSample, type RoadRageDecision } from "./road-rage-sample";
 
 type Screen = "welcome" | "setup" | "practice" | "summary";
@@ -102,11 +103,11 @@ export function DrivingDemo({ portalReady }: { portalReady: boolean }) {
                 </p>
                 {portalReady ? (
                   <Button asChild className="mt-7 min-h-12 w-full px-5 sm:w-auto">
-                    <Link href="/learn/coach">Create Your AI Coach <ArrowRight aria-hidden="true" /></Link>
+                    <Link href="/learn">Go to student learning <ArrowRight aria-hidden="true" /></Link>
                   </Button>
                 ) : (
-                  <Button onClick={() => setScreen("setup")} className="mt-7 min-h-12 w-full px-5 sm:w-auto">
-                    Create Your AI Coach <ArrowRight aria-hidden="true" />
+                  <Button onClick={() => openPractice("welcome")} className="mt-7 min-h-12 w-full px-5 sm:w-auto">
+                    Try the Road Rage sample <ArrowRight aria-hidden="true" />
                   </Button>
                 )}
               </div>
@@ -121,8 +122,8 @@ export function DrivingDemo({ portalReady }: { portalReady: boolean }) {
                   <p className="mt-1 text-sm text-muted-foreground">{roadRageSample.subtitle}</p>
                 </div>
               </div>
-              <Button variant="outline" onClick={() => openPractice("welcome")} className="min-h-12 w-full border-input sm:w-auto">
-                Try the sample <ArrowRight aria-hidden="true" />
+              <Button variant="outline" onClick={() => portalReady ? openPractice("welcome") : setScreen("setup")} className="min-h-12 w-full border-input sm:w-auto">
+                {portalReady ? "Try the sample" : "Preview coach setup"} <ArrowRight aria-hidden="true" />
               </Button>
             </Card>
           </>
@@ -166,15 +167,7 @@ export function DrivingDemo({ portalReady }: { portalReady: boolean }) {
                   </Button>
                 </form>
               </Card>
-              <Card className="gap-3 p-5 sm:p-6">
-                <span className="flex items-center gap-2 text-base font-semibold">
-                  <Info aria-hidden="true" className="size-5 text-primary" />
-                  Live coaching unavailable
-                </span>
-                <p className="text-sm leading-relaxed text-muted-foreground">
-                  Choose an answer to review your decision in this sample.
-                </p>
-              </Card>
+              <VoiceCoach available={false} />
             </div>
           </>
         )}

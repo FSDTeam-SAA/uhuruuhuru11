@@ -7,13 +7,13 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
-export function LoginForm({ callbackUrl, reviewAvailable }: { callbackUrl: string; reviewAvailable: boolean }) {
+export function LoginForm({ callbackUrl, reviewAvailable, enabled = true }: { callbackUrl: string; reviewAvailable: boolean; enabled?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy) return;
+    if (busy || !enabled) return;
     const form = new FormData(event.currentTarget);
     setBusy(true);
     setError("");
@@ -45,7 +45,7 @@ export function LoginForm({ callbackUrl, reviewAvailable }: { callbackUrl: strin
         <Input id="student-password" name="password" type="password" autoComplete="current-password" required maxLength={1024} className="min-h-12" />
       </div>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-      <Button type="submit" disabled={busy} className="min-h-12">
+      <Button type="submit" disabled={busy || !enabled} aria-describedby={enabled ? undefined : "sign-in-unavailable"} className="min-h-12">
         {busy ? "Signing in…" : "Sign in"} <ArrowRight aria-hidden="true" />
       </Button>
     </form>
