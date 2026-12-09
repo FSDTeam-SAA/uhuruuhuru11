@@ -1,100 +1,116 @@
-import { mkdirSync } from "node:fs";
-import { dirname, isAbsolute } from "node:path";
-import { DatabaseSync } from "node:sqlite";
-
-let database: DatabaseSync | undefined;
+import { neon } from "@neondatabase/serverless";
+import { envValue } from "./config";
 
 /**
- * Vercel's filesystem is read-only except /tmp, which is temporary and per instance. The fallback
- * keeps a demo deployment working, but real students need a persistent database.
+ * Postgres storage (Neon in production). Every server function shares the same database, so a
+ * session created while rendering a page is visible to the API calls that follow.
+ *
+ * Queries go through one tiny function so tests can run the same SQL on an in-process Postgres.
  */
-function databasePath() {
-  const configured = process.env.DRIVE_DB_PATH;
-  if (configured) return isAbsolute(configured) ? configured : undefined;
-  return process.env.VERCEL ? "/tmp/learn-ii-drive.sqlite" : undefined;
+export type QueryRows = (text: string, params?: unknown[]) => Promise<Record<string, unknown>[]>;
+
+let testDatabase: QueryRows | undefined;
+let neonQuery: QueryRows | undefined;
+let schemaReady: Promise<void> | undefined;
+
+function connectionString() {
+  return envValue("DATABASE_URL") ?? envValue("POSTGRES_URL");
 }
 
 export function driveStoreConfigured() {
-  return Boolean(databasePath());
+  return Boolean(testDatabase || connectionString());
 }
 
-/**
- * One SQLite file on a private persistent volume. The schema is created idempotently; older
- * tables from the previous prototype are left untouched so existing databases keep working.
- */
-export function driveDb() {
-  if (database) return database;
-  const path = databasePath();
-  if (!path) throw new Error("Lesson storage is unavailable.");
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const connection = new DatabaseSync(path);
-  try {
-    connection.exec(`
-      PRAGMA busy_timeout = 5000;
-      PRAGMA journal_mode = WAL;
-      PRAGMA foreign_keys = ON;
-      CREATE TABLE IF NOT EXISTS drive_students (
-        owner TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL
-      ) STRICT;
-      CREATE TABLE IF NOT EXISTS drive_limits (
-        bucket TEXT NOT NULL, actor TEXT NOT NULL, slot INTEGER NOT NULL,
-        count INTEGER NOT NULL, PRIMARY KEY (bucket, actor, slot)
-      ) STRICT;
-      CREATE TABLE IF NOT EXISTS lesson_sessions (
-        id TEXT PRIMARY KEY, owner TEXT NOT NULL, scenarioId TEXT NOT NULL,
-        scenarioVersion INTEGER NOT NULL, attempt INTEGER NOT NULL, state TEXT NOT NULL,
-        createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL,
-        completedAt TEXT, abandonedAt TEXT,
-        syncStatus TEXT, syncAttempts INTEGER NOT NULL DEFAULT 0, syncedAt TEXT
-      ) STRICT;
-      CREATE UNIQUE INDEX IF NOT EXISTS lesson_sessions_active
-        ON lesson_sessions (owner, scenarioId) WHERE completedAt IS NULL AND abandonedAt IS NULL;
-      CREATE INDEX IF NOT EXISTS lesson_sessions_owner ON lesson_sessions (owner, createdAt DESC);
-      CREATE TABLE IF NOT EXISTS lesson_decisions (
-        sessionId TEXT PRIMARY KEY REFERENCES lesson_sessions (id) ON DELETE CASCADE,
-        owner TEXT NOT NULL, choiceId TEXT NOT NULL, outcome TEXT NOT NULL, decidedAt TEXT NOT NULL,
-        explanation TEXT, explanationSource TEXT
-      ) STRICT;
-      CREATE TABLE IF NOT EXISTS lesson_messages (
-        id TEXT PRIMARY KEY,
-        sessionId TEXT NOT NULL REFERENCES lesson_sessions (id) ON DELETE CASCADE,
-        owner TEXT NOT NULL, role TEXT NOT NULL, text TEXT NOT NULL, via TEXT NOT NULL,
-        createdAt TEXT NOT NULL, seq INTEGER NOT NULL
-      ) STRICT;
-      CREATE INDEX IF NOT EXISTS lesson_messages_session ON lesson_messages (sessionId, seq);
-      CREATE TABLE IF NOT EXISTS launch_nonces (
-        jti TEXT PRIMARY KEY, expiresAt INTEGER NOT NULL
-      ) STRICT;
-    `);
-  } catch (error) {
-    connection.close();
-    throw error;
+/** Test hook: route all queries to another Postgres-compatible engine (e.g. PGlite). */
+export function useTestDatabase(query: QueryRows | undefined) {
+  testDatabase = query;
+  schemaReady = undefined;
+}
+
+function rawQuery(): QueryRows {
+  if (testDatabase) return testDatabase;
+  const url = connectionString();
+  if (!url) throw new Error("Lesson storage is unavailable.");
+  if (!neonQuery) {
+    const sql = neon(url);
+    neonQuery = (text, params = []) => sql.query(text, params) as Promise<Record<string, unknown>[]>;
   }
-  database = connection;
-  return connection;
+  return neonQuery;
 }
 
-/** Fixed-window rate limit shared by every server instance using the same database. */
-export function allowAction(bucket: string, actor: string, limit: number, windowMs: number) {
-  const db = driveDb();
+// Text timestamps (ISO 8601) keep values identical across drivers and sort correctly.
+const schema = [
+  `CREATE TABLE IF NOT EXISTS drive_students (
+    owner TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS drive_limits (
+    bucket TEXT NOT NULL, actor TEXT NOT NULL, slot BIGINT NOT NULL, count INTEGER NOT NULL,
+    PRIMARY KEY (bucket, actor, slot)
+  )`,
+  `CREATE TABLE IF NOT EXISTS lesson_sessions (
+    id TEXT PRIMARY KEY, owner TEXT NOT NULL, scenario_id TEXT NOT NULL,
+    scenario_version INTEGER NOT NULL, attempt INTEGER NOT NULL, state TEXT NOT NULL,
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+    completed_at TEXT, abandoned_at TEXT,
+    sync_status TEXT, sync_attempts INTEGER NOT NULL DEFAULT 0, synced_at TEXT
+  )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS lesson_sessions_active
+    ON lesson_sessions (owner, scenario_id) WHERE completed_at IS NULL AND abandoned_at IS NULL`,
+  `CREATE INDEX IF NOT EXISTS lesson_sessions_owner ON lesson_sessions (owner, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS lesson_decisions (
+    session_id TEXT PRIMARY KEY REFERENCES lesson_sessions (id) ON DELETE CASCADE,
+    owner TEXT NOT NULL, choice_id TEXT NOT NULL, outcome TEXT NOT NULL, decided_at TEXT NOT NULL,
+    explanation TEXT, explanation_source TEXT
+  )`,
+  `CREATE TABLE IF NOT EXISTS lesson_messages (
+    id TEXT PRIMARY KEY, seq BIGINT GENERATED ALWAYS AS IDENTITY,
+    session_id TEXT NOT NULL REFERENCES lesson_sessions (id) ON DELETE CASCADE,
+    owner TEXT NOT NULL, role TEXT NOT NULL, text TEXT NOT NULL, via TEXT NOT NULL, created_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS lesson_messages_session ON lesson_messages (session_id, seq)`,
+  `CREATE TABLE IF NOT EXISTS launch_nonces (jti TEXT PRIMARY KEY, expires_at BIGINT NOT NULL)`,
+];
+
+/** Creates the tables once per server instance; idempotent, so concurrent cold starts are safe. */
+function ensureSchema() {
+  schemaReady ??= (async () => {
+    const run = rawQuery();
+    for (const statement of schema) await run(statement);
+  })().catch((error: unknown) => {
+    schemaReady = undefined;
+    throw error;
+  });
+  return schemaReady;
+}
+
+const camel = (key: string) => key.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase());
+
+/** Runs one parameterized statement and returns rows with camelCase keys. */
+export async function query(text: string, params: unknown[] = []) {
+  await ensureSchema();
+  const rows = await rawQuery()(text, params);
+  return rows.map((row) => Object.fromEntries(Object.entries(row).map(([key, value]) => [camel(key), value])));
+}
+
+export async function queryOne(text: string, params: unknown[] = []) {
+  return (await query(text, params))[0] ?? null;
+}
+
+/** Fixed-window rate limit shared by every server instance. */
+export async function allowAction(bucket: string, actor: string, limit: number, windowMs: number) {
   const slot = Math.floor(Date.now() / windowMs);
-  db.prepare("DELETE FROM drive_limits WHERE bucket = ? AND slot < ?").run(bucket, slot - 1);
-  return Boolean(db.prepare(`
-    INSERT INTO drive_limits VALUES (?, ?, ?, 1)
-    ON CONFLICT(bucket, actor, slot) DO UPDATE SET count = count + 1 WHERE count < ?
+  await query("DELETE FROM drive_limits WHERE bucket = $1 AND slot < $2", [bucket, slot - 1]);
+  return Boolean(await queryOne(`
+    INSERT INTO drive_limits (bucket, actor, slot, count) VALUES ($1, $2, $3, 1)
+    ON CONFLICT (bucket, actor, slot) DO UPDATE SET count = drive_limits.count + 1
+      WHERE drive_limits.count < $4
     RETURNING count
-  `).get(bucket, actor, slot, limit));
+  `, [bucket, actor, slot, limit]));
 }
 
-export function rememberStudent(owner: string, name: string, email: string) {
-  driveDb().prepare(`
-    INSERT INTO drive_students VALUES (?, ?, ?)
-    ON CONFLICT(owner) DO UPDATE SET name = excluded.name, email = excluded.email
-  `).run(owner, name, email);
-}
-
-/** Closes the cached connection; used by tests that point DRIVE_DB_PATH at a fresh file. */
-export function closeDriveDb() {
-  database?.close();
-  database = undefined;
+export async function rememberStudent(owner: string, name: string, email: string) {
+  await query(`
+    INSERT INTO drive_students (owner, name, email) VALUES ($1, $2, $3)
+    ON CONFLICT (owner) DO UPDATE SET name = EXCLUDED.name, email = EXCLUDED.email
+  `, [owner, name, email]);
 }

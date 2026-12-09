@@ -18,7 +18,7 @@ const environment = {
   NEXTAUTH_URL: origin,
   NEXTAUTH_SECRET: randomBytes(32).toString("hex"),
   NEXT_PUBLIC_API_URL: "",
-  DRIVE_DB_PATH: join(process.cwd(), ".data", "local-review.sqlite"),
+  // Lesson storage comes from DATABASE_URL in .env.local (Neon Postgres).
   DRIVE_REVIEW_ACCOUNTS: JSON.stringify([{
     name: "Local Reviewer",
     email,

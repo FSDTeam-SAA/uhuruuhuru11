@@ -6,6 +6,6 @@ import { parseJson, sessionRoute, type SessionRouteContext } from "@/features/le
 export function POST(request: Request, context: SessionRouteContext) {
   return sessionRoute(request, context, async (student, sessionId) => {
     const { type } = await parseJson(request, eventRequestSchema);
-    return driveJson(sendEvent(student, sessionId, type));
+    return driveJson(await sendEvent(student, sessionId, type));
   });
 }

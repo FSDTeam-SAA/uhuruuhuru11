@@ -12,7 +12,7 @@ Browser (LessonExperience) ──requests transitions──▶ /api/lessons/sess
                                                         ├─ scenarios/*         scenario engine + deterministic resolver
                                                         ├─ coach-engine.ts     grounded prompts ─▶ openai.ts (chat)
                                                         ├─ openai.ts           speech-to-text / text-to-speech
-                                                        ├─ lesson-store.ts     SQLite persistence (sessions, decisions, turns)
+                                                        ├─ lesson-store.ts     Postgres persistence (Neon; sessions, decisions, turns)
                                                         └─ learnworlds.ts      enrollment check + completion sync
 ```
 
@@ -23,7 +23,7 @@ Browser (LessonExperience) ──requests transitions──▶ /api/lessons/sess
 | Orchestration | `server/orchestrator.ts` — every rule: transitions, decision, explanation, coach turns, speech, completion, restart |
 | AI coaching | `server/coach-engine.ts` (instructions grounded in approved content, last 12 turns of context), `server/openai.ts` |
 | Voice | Browser `MediaRecorder` → `POST …/coach` (multipart) → transcription → coach reply → `POST …/speech` (MP3). Raw audio is never stored. |
-| Persistence | `server/store.ts` (DB + rate limits), `server/lesson-store.ts` (guarded, idempotent writes) |
+| Persistence | Neon Postgres via `@neondatabase/serverless` (HTTP). `server/store.ts` (connection, schema created on first use, rate limits), `server/lesson-store.ts` (each write is one guarded SQL statement, so retries, double clicks and parallel server functions cannot skip or repeat a step). Tests run the same SQL on in-process PGlite. |
 | LearnWorlds | `server/learnworlds.ts` (enrollment v2 API, completion webhook), `server/launch.ts` (signed launch tokens) |
 | Coach configuration | `server/coach-config.ts` — designated coach name/photo/voice from environment |
 | UI | `ui/lesson-experience.tsx` (stateful view), `ui/scenario-player.tsx`, `ui/lesson-panels.tsx`, `ui/coach-panel.tsx`, hooks `use-voice-recorder.ts`, `use-coach-audio.ts` |
@@ -68,7 +68,7 @@ Browser (LessonExperience) ──requests transitions──▶ /api/lessons/sess
 Student photo upload / LiveAvatar coach creation, Realtime-WebRTC voice calls and the old `/api/drive/*`, `/learn/coach`, `/learn/practice`, `/learn/review` routes. They remain in git history (commit `3adae5a`). The unused `livekit-client` dependency is still in `package.json`.
 
 ## Configuration
-Copy [example.env.local](../example.env.local). Placeholders of the form `__REPLACE_…__` are treated as not configured. Minimum for a local review: `NEXTAUTH_SECRET`, `NEXTAUTH_URL`, `DRIVE_DB_PATH`, and either `NEXT_PUBLIC_API_URL` or `DRIVE_REVIEW_ACCOUNTS` (`npm run review` creates a temporary review account). Add `OPENAI_API_KEY` to enable the coach and voice.
+Copy [example.env.local](../example.env.local). Placeholders of the form `__REPLACE_…__` are treated as not configured. Minimum for a local review: `NEXTAUTH_SECRET`, `NEXTAUTH_URL`, `DATABASE_URL` (Neon Postgres), and either `NEXT_PUBLIC_API_URL` or `DRIVE_REVIEW_ACCOUNTS` (`npm run review` creates a temporary review account). Add `OPENAI_API_KEY` to enable the coach and voice.
 
 ### Launch link format (pending confirmation)
 `https://<app>/launch#token=v1.<base64url claims>.<base64url HMAC-SHA256>&lesson=road-rage` with claims `{sub, email, name, course, iat, exp, jti}`; lifetime ≤ 5 minutes, single use, `course` must equal `LEARNWORLDS_COURSE_ID`. `createLaunchToken` in `server/launch.ts` shows how to sign one.

@@ -25,11 +25,11 @@ export default async function LearningHub() {
 
   let lessons;
   try {
-    lessons = listScenarios().map((scenario) => ({
+    lessons = await Promise.all(listScenarios().map(async (scenario) => ({
       scenario,
-      active: findActiveSession(student.owner, scenario.id),
-      history: studentHistory(student.owner, scenario.id),
-    }));
+      active: await findActiveSession(student.owner, scenario.id),
+      history: await studentHistory(student.owner, scenario.id),
+    })));
   } catch {
     return <StatusScreen icon="refresh" title="Your lessons couldn't load" actions={<Button asChild className="min-h-12"><DocumentLink href="/learn">Try again</DocumentLink></Button>}><p>Please try again in a moment.</p></StatusScreen>;
   }

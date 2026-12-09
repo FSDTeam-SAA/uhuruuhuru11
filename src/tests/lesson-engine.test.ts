@@ -1,8 +1,6 @@
 /** @jest-environment node */
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { randomUUID } from "node:crypto";
+import { PGlite } from "@electric-sql/pglite";
 import { coachAvailableIn, methodologyStep, nextState, persistedStates } from "@/features/learn-ii-drive/lesson-machine";
 import { getScenario, resolveChoice } from "@/features/learn-ii-drive/scenarios";
 import { roadRage } from "@/features/learn-ii-drive/scenarios/road-rage";
@@ -14,19 +12,21 @@ import { applyEvent, consumeLaunchNonce, getSession } from "@/features/learn-ii-
 import {
   coachTurn, completeLesson, decide, openLesson, readLesson, restartLesson, sendEvent,
 } from "@/features/learn-ii-drive/server/orchestrator";
-import { closeDriveDb } from "@/features/learn-ii-drive/server/store";
+import { useTestDatabase } from "@/features/learn-ii-drive/server/store";
 
-let directory: string;
+// Each test gets a fresh in-process Postgres, so the production SQL runs without touching Neon.
+let database: PGlite;
 
 function student(id: string): DriveStudent {
   return { id, name: "Test Learner", email: `${id}@example.test`, image: "", role: "USER", owner: `backend:${id}` };
 }
 
-beforeEach(() => {
-  directory = mkdtempSync(join(tmpdir(), "lesson-engine-"));
+beforeEach(async () => {
+  database = await PGlite.create();
+  useTestDatabase(async (text, params = []) => (await database.query<Record<string, unknown>>(text, params)).rows);
   jest.replaceProperty(process, "env", {
     ...process.env,
-    DRIVE_DB_PATH: join(directory, "drive.sqlite"),
+    DATABASE_URL: "",
     NEXTAUTH_SECRET: "test-only",
     OPENAI_API_KEY: "",
     LEARNWORLDS_COMPLETION_WEBHOOK_URL: "",
@@ -36,9 +36,9 @@ beforeEach(() => {
   jest.spyOn(global, "fetch");
 });
 
-afterEach(() => {
-  closeDriveDb();
-  rmSync(directory, { recursive: true, force: true });
+afterEach(async () => {
+  useTestDatabase(undefined);
+  await database.close();
   jest.restoreAllMocks();
 });
 
@@ -86,10 +86,10 @@ describe("state machine", () => {
 describe("session orchestration", () => {
   test("a full journey records the decision, the approved explanation fallback and completion once", async () => {
     const learner = student("a");
-    const opened = openLesson(learner, "road-rage");
-    expect(openLesson(learner, "road-rage").id).toBe(opened.id);
-    sendEvent(learner, opened.id, "START_LESSON");
-    sendEvent(learner, opened.id, "REACHED_CHECKPOINT");
+    const opened = await openLesson(learner, "road-rage");
+    expect((await openLesson(learner, "road-rage")).id).toBe(opened.id);
+    await sendEvent(learner, opened.id, "START_LESSON");
+    await sendEvent(learner, opened.id, "REACHED_CHECKPOINT");
 
     const decided = await decide(learner, opened.id, "brake");
     expect(decided.state).toBe("CONSEQUENCE_EXPLANATION");
@@ -99,48 +99,64 @@ describe("session orchestration", () => {
     expect((await decide(learner, opened.id, "brake")).decision?.choiceId).toBe("brake");
     await expect(decide(learner, opened.id, "give-space")).rejects.toMatchObject({ status: 409, code: "decision-conflict" });
 
-    sendEvent(learner, opened.id, "CONTINUE_TO_REPLAY");
-    expect(sendEvent(learner, opened.id, "REPLAY_FINISHED").state).toBe("LEARNING_SUMMARY");
+    await sendEvent(learner, opened.id, "CONTINUE_TO_REPLAY");
+    expect((await sendEvent(learner, opened.id, "REPLAY_FINISHED")).state).toBe("LEARNING_SUMMARY");
     const completed = await completeLesson(learner, opened.id);
     expect(completed.state).toBe("COMPLETED");
     expect(completed.completion?.sync).toBe("not_configured");
     expect((await completeLesson(learner, opened.id)).completion?.completedAt).toBe(completed.completion?.completedAt);
     expect(fetch).not.toHaveBeenCalled();
 
-    const next = openLesson(learner, "road-rage");
+    const next = await openLesson(learner, "road-rage");
     expect(next.id).not.toBe(opened.id);
     expect(next.attempt).toBe(2);
   });
 
   test("decisions and completion cannot skip steps, and repeated events are harmless", async () => {
     const learner = student("b");
-    const { id } = openLesson(learner, "road-rage");
+    const { id } = await openLesson(learner, "road-rage");
     await expect(decide(learner, id, "give-space")).rejects.toMatchObject({ status: 409 });
     await expect(completeLesson(learner, id)).rejects.toMatchObject({ status: 409 });
-    expect(sendEvent(learner, id, "REPLAY_FINISHED").state).toBe("LESSON_INTRODUCTION");
-    expect(sendEvent(learner, id, "START_LESSON").state).toBe("SCENARIO_PLAYING");
-    expect(sendEvent(learner, id, "START_LESSON").state).toBe("SCENARIO_PLAYING");
-    expect(applyEvent(learner.owner, id, "COMPLETE")).toBeNull();
+    expect((await sendEvent(learner, id, "REPLAY_FINISHED")).state).toBe("LESSON_INTRODUCTION");
+    expect((await sendEvent(learner, id, "START_LESSON")).state).toBe("SCENARIO_PLAYING");
+    expect((await sendEvent(learner, id, "START_LESSON")).state).toBe("SCENARIO_PLAYING");
+    expect(await applyEvent(learner.owner, id, "COMPLETE")).toBeNull();
+  });
+
+  test("simultaneous decisions on one session record exactly one", async () => {
+    const learner = student("race");
+    const { id } = await openLesson(learner, "road-rage");
+    await sendEvent(learner, id, "START_LESSON");
+    await sendEvent(learner, id, "REACHED_CHECKPOINT");
+    const results = await Promise.allSettled([decide(learner, id, "brake"), decide(learner, id, "gesture")]);
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
+  });
+
+  test("two first visits at once share one live session", async () => {
+    const learner = student("twin");
+    const [first, second] = await Promise.all([openLesson(learner, "road-rage"), openLesson(learner, "road-rage")]);
+    expect(first.id).toBe(second.id);
   });
 
   test("students cannot read or change another student's session", async () => {
     const owner = student("c");
     const intruder = student("d");
-    const { id } = openLesson(owner, "road-rage");
-    expect(() => readLesson(intruder, id)).toThrow(expect.objectContaining({ status: 404 }));
+    const { id } = await openLesson(owner, "road-rage");
+    await expect(readLesson(intruder, id)).rejects.toMatchObject({ status: 404 });
     await expect(decide(intruder, id, "brake")).rejects.toMatchObject({ status: 404 });
-    expect(() => sendEvent(intruder, id, "START_LESSON")).toThrow(expect.objectContaining({ status: 404 }));
-    expect(getSession(owner.owner, id)?.state).toBe("LESSON_INTRODUCTION");
+    await expect(sendEvent(intruder, id, "START_LESSON")).rejects.toMatchObject({ status: 404 });
+    expect((await getSession(owner.owner, id))?.state).toBe("LESSON_INTRODUCTION");
   });
 
   test("restarting sets the attempt aside and the coach reports when it is unavailable", async () => {
     const learner = student("e");
-    const first = openLesson(learner, "road-rage");
-    sendEvent(learner, first.id, "START_LESSON");
-    const second = restartLesson(learner, first.id);
+    const first = await openLesson(learner, "road-rage");
+    await sendEvent(learner, first.id, "START_LESSON");
+    const second = await restartLesson(learner, first.id);
     expect(second.id).not.toBe(first.id);
     expect(second.state).toBe("LESSON_INTRODUCTION");
-    expect(() => readLesson(learner, first.id)).toThrow(expect.objectContaining({ code: "session-restarted" }));
+    await expect(readLesson(learner, first.id)).rejects.toMatchObject({ code: "session-restarted" });
     await expect(coachTurn(learner, second.id, "Hello", "text")).rejects.toMatchObject({ status: 503, code: "coach-unavailable" });
   });
 });
@@ -161,12 +177,12 @@ describe("course launch", () => {
   const now = Math.floor(Date.now() / 1000);
   const claims = { sub: "lw-42", email: "learner@example.test", name: "Learner", course: "road-rage-course", iat: now, exp: now + 120, jti: randomUUID() };
 
-  test("accepts a fresh, correctly signed, course-bound token exactly once", () => {
+  test("accepts a fresh, correctly signed, course-bound token exactly once", async () => {
     const token = createLaunchToken(claims, "x".repeat(40));
     const result = verifyLaunchToken(token);
     expect(result).toEqual({ ok: true, claims });
-    expect(consumeLaunchNonce(claims.jti, claims.exp * 1000)).toBe(true);
-    expect(consumeLaunchNonce(claims.jti, claims.exp * 1000)).toBe(false);
+    expect(await consumeLaunchNonce(claims.jti, claims.exp * 1000)).toBe(true);
+    expect(await consumeLaunchNonce(claims.jti, claims.exp * 1000)).toBe(false);
   });
 
   test("rejects tampered, expired, long-lived, wrong-course and unconfigured tokens", () => {

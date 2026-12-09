@@ -15,7 +15,7 @@ export default async function Dashboard() {
   const student = await driveIdentity();
   if (!student) redirect("/login?callbackUrl=%2Fdashboard");
   if (student.review || student.launch || student.role.toUpperCase() !== "ADMIN") redirect("/learn");
-  const students = driveStoreConfigured() ? listStudentProgress() : [];
+  const students = driveStoreConfigured() ? await listStudentProgress() : [];
   const { school } = academyLinks();
   return (
     <DriveShell wide links={<SignOutButton />}>

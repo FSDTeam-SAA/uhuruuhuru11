@@ -99,7 +99,7 @@ export const authOptions: NextAuthOptions = {
         if (!result.ok) return null;
         const { claims } = result;
         // Each launch link works once, so a copied or logged URL cannot be replayed.
-        if (!consumeLaunchNonce(claims.jti, claims.exp * 1000)) return null;
+        if (!(await consumeLaunchNonce(claims.jti, claims.exp * 1000))) return null;
         return {
           id: claims.sub,
           name: claims.name,

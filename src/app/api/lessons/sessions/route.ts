@@ -9,6 +9,6 @@ const input = z.object({ scenarioId: z.string().regex(/^[a-z0-9-]{1,40}$/) }).st
 export function POST(request: Request) {
   return driveRequest(request, { enrollment: true }, async (student) => {
     const { scenarioId } = await parseJson(request, input);
-    return driveJson(openLesson(student, scenarioId), 201);
+    return driveJson(await openLesson(student, scenarioId), 201);
   });
 }

@@ -25,7 +25,7 @@ export default async function CoachRoute() {
   const scenario = listScenarios()[0];
   let initial;
   try {
-    initial = openCoachSession(student, scenario.id);
+    initial = await openCoachSession(student, scenario.id);
   } catch {
     return (
       <StatusScreen icon="refresh" title="We couldn't open your coach" actions={<Button asChild className="min-h-12"><DocumentLink href="/learn/coach">Try again</DocumentLink></Button>}>

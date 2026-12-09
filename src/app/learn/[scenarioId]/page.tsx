@@ -30,7 +30,7 @@ export default async function LessonPage({ params }: { params: Promise<{ scenari
 
   let initial;
   try {
-    initial = openLesson(student, scenario.id);
+    initial = await openLesson(student, scenario.id);
   } catch {
     return (
       <StatusScreen icon="refresh" title="We couldn't load your lesson" actions={<Button asChild className="min-h-12"><a href={`/learn/${scenario.id}`}>Try again</a></Button>}>
