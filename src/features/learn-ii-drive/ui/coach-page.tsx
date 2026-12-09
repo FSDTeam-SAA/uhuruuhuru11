@@ -36,6 +36,16 @@ export function CoachPage({ coach, initial, lesson, coachEnabled, voiceEnabled }
   const finished = session.state === "COMPLETED";
   const notStarted = session.state === "LESSON_INTRODUCTION";
 
+  if (fatal && (fatal.code === "session-not-found" || fatal.code === "session-restarted")) {
+    return (
+      <StatusScreen icon="refresh" title="This chat is out of date" actions={
+        <Button className="min-h-12" onClick={() => window.location.reload()}><RotateCcw aria-hidden="true" /> Reload the coach</Button>
+      }>
+        <p>Your lesson was updated or restarted since this page was opened. Reload to continue the conversation.</p>
+      </StatusScreen>
+    );
+  }
+
   if (fatal) {
     const expired = fatal.status === 401;
     return (

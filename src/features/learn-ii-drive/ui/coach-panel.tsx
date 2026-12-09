@@ -94,7 +94,7 @@ export const CoachPanel = forwardRef<HTMLElement, CoachPanelProps>(function Coac
   useEffect(() => () => { if (attachment) URL.revokeObjectURL(attachment.url); }, [attachment]);
 
   function handleFailure(failure: unknown, retry?: () => void) {
-    if (failure instanceof LessonRequestError && (failure.status === 401 || failure.code === "not-enrolled")) {
+    if (failure instanceof LessonRequestError && (failure.status === 401 || failure.code === "not-enrolled" || failure.code === "session-not-found" || failure.code === "session-restarted")) {
       onAuthError(failure);
       return;
     }
