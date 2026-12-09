@@ -9,7 +9,7 @@ import { DriveError } from "./http";
 import { syncCompletion } from "./learnworlds";
 import {
   abandonSession, addMessage, applyEvent, completeSession, getDecision, getMessage, getSession,
-  listMessages, openSession, recordDecision, recordSync, saveExplanation, toSnapshot, type SessionRow,
+  latestSession, listMessages, openSession, recordDecision, recordSync, saveExplanation, toSnapshot, type SessionRow,
 } from "./lesson-store";
 import { ProviderError, synthesize, transcribe } from "./openai";
 import { allowAction, rememberStudent } from "./store";
@@ -37,6 +37,16 @@ export function openLesson(student: DriveStudent, scenarioId: string) {
   const scenario = scenarioOrThrow(scenarioId);
   rememberStudent(student.owner, student.name, student.email);
   return toSnapshot(openSession(student.owner, scenario));
+}
+
+/**
+ * Session for the dedicated coach page: the newest attempt (even a finished one) so the chat
+ * continues where the student left off; a fresh session only if they have never opened the lesson.
+ */
+export function openCoachSession(student: DriveStudent, scenarioId: string) {
+  scenarioOrThrow(scenarioId);
+  const existing = latestSession(student.owner, scenarioId);
+  return existing ? toSnapshot(existing) : openLesson(student, scenarioId);
 }
 
 export function readLesson(student: DriveStudent, sessionId: string) {

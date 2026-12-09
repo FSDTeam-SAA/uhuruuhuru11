@@ -49,11 +49,20 @@ export const learningAccess = cache(async () => {
   return { student, access: await studentAccess(student) };
 });
 
+/**
+ * CSRF guard: a state-changing request must come from this app's own origin. The origin is the
+ * request's own host (so any deployment URL works without extra configuration) or NEXTAUTH_URL.
+ */
 export function sameOrigin(request: Request) {
   const origin = request.headers.get("origin");
-  if (!origin || !process.env.NEXTAUTH_URL) return false;
+  if (!origin) return false;
   try {
-    return origin === new URL(process.env.NEXTAUTH_URL).origin;
+    const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host");
+    const protocol = request.headers.get("x-forwarded-proto")?.split(",")[0].trim() ?? new URL(request.url).protocol.replace(":", "");
+    const allowed = new Set<string>();
+    if (host) allowed.add(`${protocol}://${host.split(",")[0].trim()}`);
+    if (process.env.NEXTAUTH_URL) allowed.add(new URL(process.env.NEXTAUTH_URL).origin);
+    return allowed.has(origin);
   } catch {
     return false;
   }

@@ -184,3 +184,22 @@ describe("course launch", () => {
     expect(verifyLaunchToken(token)).toEqual({ ok: false, reason: "disabled" });
   });
 });
+
+describe("same-origin guard", () => {
+  const { sameOrigin } = jest.requireActual("@/features/learn-ii-drive/server/access") as typeof import("@/features/learn-ii-drive/server/access");
+  const post = (headers: Record<string, string>) => new Request("https://app.vercel.app/api/x", { method: "POST", headers });
+
+  test("accepts the app's own host on any deployment URL, with or without NEXTAUTH_URL", () => {
+    process.env.NEXTAUTH_URL = "";
+    expect(sameOrigin(post({ origin: "https://app.vercel.app", host: "app.vercel.app", "x-forwarded-proto": "https" }))).toBe(true);
+    expect(sameOrigin(post({ origin: "https://preview-123.vercel.app", "x-forwarded-host": "preview-123.vercel.app", "x-forwarded-proto": "https" }))).toBe(true);
+    process.env.NEXTAUTH_URL = "https://www.academy.example";
+    expect(sameOrigin(post({ origin: "https://www.academy.example", host: "app.vercel.app" }))).toBe(true);
+  });
+
+  test("rejects foreign or missing origins", () => {
+    expect(sameOrigin(post({ origin: "https://evil.example", host: "app.vercel.app", "x-forwarded-proto": "https" }))).toBe(false);
+    expect(sameOrigin(post({ host: "app.vercel.app" }))).toBe(false);
+    expect(sameOrigin(post({ origin: "http://app.vercel.app", host: "app.vercel.app", "x-forwarded-proto": "https" }))).toBe(false);
+  });
+});

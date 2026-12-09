@@ -60,6 +60,15 @@ export function findActiveSession(owner: string, scenarioId: string) {
   return row ? sessionRow.parse(row) : null;
 }
 
+/** The student's newest attempt that has not been set aside, finished or not. */
+export function latestSession(owner: string, scenarioId: string) {
+  const row = driveDb().prepare(`
+    SELECT * FROM lesson_sessions WHERE owner = ? AND scenarioId = ? AND abandonedAt IS NULL
+    ORDER BY createdAt DESC LIMIT 1
+  `).get(owner, scenarioId);
+  return row ? sessionRow.parse(row) : null;
+}
+
 export function latestCompletedSession(owner: string, scenarioId: string) {
   const row = driveDb().prepare(`
     SELECT * FROM lesson_sessions WHERE owner = ? AND scenarioId = ? AND completedAt IS NOT NULL

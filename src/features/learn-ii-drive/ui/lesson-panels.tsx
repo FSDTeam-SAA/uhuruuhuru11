@@ -43,8 +43,8 @@ const steps = [
   { icon: ShieldCheck, title: "Practice the safer response", text: "Talk with your coach and watch the safer replay." },
 ];
 
-export function IntroPanel({ scenario, coach, busy, onStart, voiceEnabled, coachEnabled }: {
-  scenario: ScenarioDefinition; coach: CoachProfile; busy: boolean; onStart: () => void; voiceEnabled: boolean; coachEnabled: boolean;
+export function IntroPanel({ scenario, coach, busy, error, onStart, voiceEnabled, coachEnabled }: {
+  scenario: ScenarioDefinition; coach: CoachProfile; busy: boolean; error: string | null; onStart: () => void; voiceEnabled: boolean; coachEnabled: boolean;
 }) {
   return (
     <div className="grid gap-6">
@@ -62,6 +62,12 @@ export function IntroPanel({ scenario, coach, busy, onStart, voiceEnabled, coach
             </Button>
             <p className="text-sm italic text-muted-foreground">{scenario.tagline}</p>
           </div>
+          {error && (
+            <p role="alert" className="panel-danger flex flex-wrap items-center gap-3 px-4 py-3 text-sm">
+              {error}
+              <Button size="sm" variant="outline" className="min-h-9" onClick={onStart}><RotateCcw aria-hidden="true" /> Try again</Button>
+            </p>
+          )}
           <DraftNotice scenario={scenario} />
         </div>
       </div>

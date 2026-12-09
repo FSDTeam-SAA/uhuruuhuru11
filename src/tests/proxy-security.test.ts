@@ -70,6 +70,8 @@ test("only lesson pages may request the microphone, and only when voice is confi
   jest.replaceProperty(process, "env", { ...process.env, NODE_ENV: "production", OPENAI_API_KEY: "sk-test", DRIVE_VOICE_ENABLED: "true" });
   try {
     const lesson = await proxy(new NextRequest("https://app.example.com/learn/road-rage"));
+    const coach = await proxy(new NextRequest("https://app.example.com/learn/coach"));
+    expect(coach.headers.get("Permissions-Policy")).toBe("camera=(), microphone=(self), geolocation=()");
     const hub = await proxy(new NextRequest("https://app.example.com/learn"));
     expect(lesson.headers.get("Permissions-Policy")).toBe("camera=(), microphone=(self), geolocation=()");
     expect(lesson.headers.get("Content-Security-Policy")).toContain("media-src 'self' blob:");

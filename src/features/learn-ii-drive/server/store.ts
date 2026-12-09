@@ -4,8 +4,18 @@ import { DatabaseSync } from "node:sqlite";
 
 let database: DatabaseSync | undefined;
 
+/**
+ * Vercel's filesystem is read-only except /tmp, which is temporary and per instance. The fallback
+ * keeps a demo deployment working, but real students need a persistent database.
+ */
+function databasePath() {
+  const configured = process.env.DRIVE_DB_PATH;
+  if (configured) return isAbsolute(configured) ? configured : undefined;
+  return process.env.VERCEL ? "/tmp/learn-ii-drive.sqlite" : undefined;
+}
+
 export function driveStoreConfigured() {
-  return Boolean(process.env.DRIVE_DB_PATH && isAbsolute(process.env.DRIVE_DB_PATH));
+  return Boolean(databasePath());
 }
 
 /**
@@ -14,8 +24,8 @@ export function driveStoreConfigured() {
  */
 export function driveDb() {
   if (database) return database;
-  const path = process.env.DRIVE_DB_PATH;
-  if (!path || !isAbsolute(path)) throw new Error("Lesson storage is unavailable.");
+  const path = databasePath();
+  if (!path) throw new Error("Lesson storage is unavailable.");
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const connection = new DatabaseSync(path);
   try {

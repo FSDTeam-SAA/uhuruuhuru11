@@ -1,11 +1,12 @@
 "use client";
 
 import Image from "next/image";
-import { ImagePlus, ImageIcon, LoaderCircle, Mic, MicOff, RotateCcw, Send, Square, Volume2, VolumeX, X } from "lucide-react";
+import { ImagePlus, ImageIcon, LoaderCircle, Maximize2, Mic, MicOff, RotateCcw, Send, Square, Volume2, VolumeX, X } from "lucide-react";
 import { forwardRef, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { coachTurnResponseSchema, lessonRequest, LessonRequestError, postJson, type SessionSnapshot } from "../contracts";
+import { DocumentLink } from "../document-link";
 import type { CoachProfile } from "../server/coach-config";
 import type { useCoachAudio } from "./use-coach-audio";
 import { maxRecordingSeconds, useVoiceRecorder } from "./use-voice-recorder";
@@ -14,6 +15,8 @@ type Phase = "idle" | "processing";
 type Attachment = { blob: Blob; url: string; name: string };
 
 type CoachPanelProps = {
+  /** "panel" sits beside a lesson; "page" fills the dedicated coach screen. */
+  variant?: "panel" | "page";
   coach: CoachProfile;
   session: SessionSnapshot;
   coachEnabled: boolean;
@@ -56,6 +59,16 @@ async function shrinkImage(file: File): Promise<Blob> {
   }
 }
 
+/** Opening questions for the full-page coach: one about the student's current step, then general ones. */
+function starters(state: SessionSnapshot["state"]) {
+  return [
+    ...(suggestions[state] ?? []).slice(0, 1),
+    "Why does road rage happen?",
+    "How do I stay calm when someone tailgates me?",
+    "What should I do if a driver keeps following me?",
+  ].slice(0, 4);
+}
+
 function useAutoScroll(dependency: number) {
   const list = useRef<HTMLOListElement>(null);
   useEffect(() => {
@@ -65,7 +78,7 @@ function useAutoScroll(dependency: number) {
 }
 
 export const CoachPanel = forwardRef<HTMLElement, CoachPanelProps>(function CoachPanel(
-  { coach, session, coachEnabled, voiceEnabled, onSession, onAuthError, audio },
+  { variant = "panel", coach, session, coachEnabled, voiceEnabled, onSession, onAuthError, audio },
   ref,
 ) {
   const [phase, setPhase] = useState<Phase>("idle");
@@ -75,12 +88,13 @@ export const CoachPanel = forwardRef<HTMLElement, CoachPanelProps>(function Coac
   const textBox = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const list = useAutoScroll(session.messages.length + (phase === "processing" ? 1 : 0));
+  const page = variant === "page";
 
   // Release the preview URL when the attachment is replaced, removed or the panel unmounts.
   useEffect(() => () => { if (attachment) URL.revokeObjectURL(attachment.url); }, [attachment]);
 
   function handleFailure(failure: unknown, retry?: () => void) {
-    if (failure instanceof LessonRequestError && [401, 403].includes(failure.status)) {
+    if (failure instanceof LessonRequestError && (failure.status === 401 || failure.code === "not-enrolled")) {
       onAuthError(failure);
       return;
     }
@@ -140,6 +154,14 @@ export const CoachPanel = forwardRef<HTMLElement, CoachPanelProps>(function Coac
     void recorder.start();
   }
 
+  /** Sends a ready-made question (starter and suggestion chips). */
+  function ask(text: string) {
+    audio.unlock();
+    const form = new FormData();
+    form.set("text", text);
+    sendForm(form);
+  }
+
   function submitText(event?: FormEvent) {
     event?.preventDefault();
     if (!canSend) return;
@@ -180,9 +202,9 @@ export const CoachPanel = forwardRef<HTMLElement, CoachPanelProps>(function Coac
     : { label: "Ready", tone: "muted" as const };
 
   return (
-    <section ref={ref} tabIndex={-1} aria-labelledby="coach-heading" className="flex flex-col overflow-hidden panel lg:max-h-[calc(100svh-7rem)]">
+    <section ref={ref} tabIndex={-1} aria-labelledby="coach-heading" className={cn("panel flex min-w-0 flex-col overflow-hidden", page ? "h-[calc(100svh-12.5rem)] min-h-[26rem] lg:h-[calc(100svh-10rem)] lg:min-h-[32rem]" : "lg:max-h-[calc(100svh-7rem)]")}>
       <header className="flex items-center gap-4 border-b border-border p-4">
-        <div className="relative shrink-0">
+        {!page && <div className="relative shrink-0">
           {(speaking || listening) && (
             <span aria-hidden="true" className={cn("drive-pulse absolute inset-0 rounded-2xl", speaking ? "bg-emerald/40" : "bg-gold/40")} />
           )}
@@ -193,10 +215,10 @@ export const CoachPanel = forwardRef<HTMLElement, CoachPanelProps>(function Coac
             height={72}
             className={cn("relative size-16 rounded-2xl object-cover ring-2 sm:size-[72px]", speaking ? "ring-emerald" : listening ? "ring-gold" : "ring-border")}
           />
-        </div>
+        </div>}
         <div className="min-w-0 flex-1">
-          <h2 id="coach-heading" className="truncate text-lg font-bold">Chat with {coach.name}</h2>
-          <p className="text-sm text-muted-foreground">{coach.title} · voice, text or photo</p>
+          <h2 id="coach-heading" className="truncate text-lg font-bold">{page ? `Conversation with ${coach.name}` : `Chat with ${coach.name}`}</h2>
+          {!page && <p className="text-sm text-muted-foreground">{coach.title} · voice, text or photo</p>}
           <p role="status" className={cn("mt-1 inline-flex items-center gap-1.5 text-xs font-semibold", {
             "text-gold": status.tone === "gold", "text-emerald": status.tone === "emerald",
             "text-danger": status.tone === "danger", "text-muted-foreground": status.tone === "muted",
@@ -204,10 +226,33 @@ export const CoachPanel = forwardRef<HTMLElement, CoachPanelProps>(function Coac
             <span aria-hidden="true" className="size-1.5 rounded-full bg-current" />{status.label}
           </p>
         </div>
+        {!page && (
+          <Button asChild variant="ghost" size="icon" className="size-11 shrink-0 self-start" title="Open the full-screen coach">
+            <DocumentLink href="/learn/coach" aria-label="Open the full-screen coach"><Maximize2 aria-hidden="true" /></DocumentLink>
+          </Button>
+        )}
       </header>
 
       <ol ref={list} aria-label="Conversation with your coach" aria-live="polite" className="grid min-h-40 flex-1 content-start gap-3 overflow-y-auto p-4 lg:min-h-0">
-        {session.messages.length === 0 && (
+        {session.messages.length === 0 && page && coachEnabled && (
+          <li className="grid gap-4">
+            <div className="flex gap-3">
+              <Image src={coach.photo} alt="" width={40} height={40} className="size-10 shrink-0 rounded-xl object-cover" />
+              <p className="rounded-2xl rounded-tl-sm bg-surface-2 px-4 py-3 leading-relaxed">
+                Hi, I&apos;m {coach.name}. I&apos;m here to help you understand tough moments on the road and stay calm behind the wheel. {voiceEnabled ? "Tap the microphone to talk, type, or share a photo — whatever's easiest." : "Type a question or share a photo to get started."}
+              </p>
+            </div>
+            <div className="grid gap-2 sm:grid-cols-2" role="group" aria-label="Ways to start">
+              {starters(session.state).map((text) => (
+                <button key={text} type="button" onClick={() => ask(text)} disabled={thinking}
+                  className="panel min-h-14 cursor-pointer px-4 py-3 text-left text-sm font-medium transition-colors hover:border-gold hover:bg-gold/10 disabled:opacity-50">
+                  {text}
+                </button>
+              ))}
+            </div>
+          </li>
+        )}
+        {session.messages.length === 0 && !(page && coachEnabled) && (
           <li className="rounded-xl border border-dashed border-border p-4 text-sm leading-relaxed text-muted-foreground">
             {coachEnabled
               ? `Ask ${coach.name} anything about this lesson. Tap the microphone to speak, type a message, or share a photo of a road situation.`
@@ -224,7 +269,7 @@ export const CoachPanel = forwardRef<HTMLElement, CoachPanelProps>(function Coac
               <span className={cn("text-xs font-semibold", mine ? "text-right text-muted-foreground" : "text-gold")}>
                 {mine ? <>You{message.via === "voice" && <Mic aria-label="(spoken)" className="ml-1 inline size-3" />}</> : coach.name}
               </span>
-              <div className={cn("grid gap-2 rounded-2xl px-4 py-3 text-sm leading-relaxed [overflow-wrap:anywhere]",
+              <div className={cn("grid gap-2 rounded-2xl px-4 py-3 leading-relaxed [overflow-wrap:anywhere]", page ? "text-base" : "text-sm",
                 mine ? "rounded-br-sm bg-gold/15" : "rounded-bl-sm bg-surface-2")}>
                 {hasPhoto && <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-gold"><ImageIcon aria-hidden="true" className="size-3.5" /> Photo shared</span>}
                 <p className="whitespace-pre-wrap">{text}</p>
@@ -329,9 +374,9 @@ export const CoachPanel = forwardRef<HTMLElement, CoachPanelProps>(function Coac
         )}
 
         <div className="flex flex-wrap gap-1.5">
-          {(suggestions[session.state] ?? []).map((text) => (
+          {(session.messages.length === 0 && page ? [] : suggestions[session.state] ?? []).map((text) => (
             <button key={text} type="button" disabled={thinking || listening || !coachEnabled}
-              onClick={() => { audio.unlock(); const form = new FormData(); form.set("text", text); sendForm(form); }}
+              onClick={() => ask(text)}
               className="min-h-9 cursor-pointer rounded-full border border-border px-3 text-xs text-muted-foreground transition-colors hover:border-gold/50 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50">
               {text}
             </button>

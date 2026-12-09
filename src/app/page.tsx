@@ -3,6 +3,7 @@ import { ArrowRight, Brain, Eye, Flame, Mic, ShieldCheck, Target } from "lucide-
 import { Button } from "@/components/ui/button";
 import { DocumentLink } from "@/features/learn-ii-drive/document-link";
 import { DriveShell, Logo } from "@/features/learn-ii-drive/drive-shell";
+import { NavLinks } from "@/features/learn-ii-drive/ui/nav-links";
 import { driveIdentity } from "@/features/learn-ii-drive/server/access";
 import { coachProfile } from "@/features/learn-ii-drive/server/coach-config";
 import { loginDisabled } from "@/features/learn-ii-drive/server/config";
@@ -24,7 +25,7 @@ export default async function Home() {
   return (
     <DriveShell links={
       canEnter
-        ? <Button asChild className="min-h-11"><DocumentLink href="/learn">My lessons</DocumentLink></Button>
+        ? <NavLinks />
         : <Button asChild variant="outline" className="min-h-11"><DocumentLink href="/login">Sign in</DocumentLink></Button>
     }>
       <section className="panel relative overflow-hidden border-gold/40">

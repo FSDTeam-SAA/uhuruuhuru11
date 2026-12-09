@@ -32,6 +32,12 @@ flowchart TD
 | `LEARNING_SUMMARY` | Master | Situation, your decision, outcome, safer alternative, key takeaway, Finish lesson |
 | `COMPLETED` | Master ✓ | Confirmation, honest course-sync status with Retry, Return to course, Practice again |
 
+## Navigation
+Header on every student page: **Lessons** (`/learn`) and **AI Coach** (`/learn/coach`), with the current page highlighted. Sign out appears only when login is enabled.
+
+## Dedicated coach page (`/learn/coach`)
+Full-height conversation with the same voice / text / photo composer. Desktop sidebar: coach profile, what the coach can do, and "Where you are" (current lesson step + Continue/Start/Practice again). Phones: one slim strip with the coach and a lesson button, so the message box stays on screen. It continues the student's latest lesson attempt, so the conversation is shared with the in-lesson panel and the coach knows the current step. First visit shows a greeting and four starter questions. The in-lesson panel has a full-screen button that opens this page.
+
 ## Coach chat (every step)
 The chat panel sits beside the lesson from the introduction onward (mobile: floating "Ask coach" button). One composer: share photo, type, or tap the mic. Photos (JPEG/PNG/WebP, shrunk on the device and re-encoded on the server) are used for one reply and not stored; voice is transcribed and discarded. When the AI is not configured the composer is shown disabled with an explanation.
 

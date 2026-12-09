@@ -52,7 +52,7 @@ export function LessonExperience({ scenario, coach, initial, coachEnabled, voice
   const base = `/api/lessons/sessions/${session.id}`;
 
   const fail = useCallback((failure: unknown) => {
-    if (failure instanceof LessonRequestError && (failure.status === 401 || failure.status === 403)) {
+    if (failure instanceof LessonRequestError && (failure.status === 401 || failure.code === "not-enrolled")) {
       setFatal(failure);
       return;
     }
@@ -130,7 +130,7 @@ export function LessonExperience({ scenario, coach, initial, coachEnabled, voice
   let content: ReactNode;
   switch (session.state) {
     case "LESSON_INTRODUCTION":
-      content = <IntroPanel scenario={scenario} coach={coach} busy={pending === "event"} coachEnabled={coachEnabled} voiceEnabled={voiceEnabled} onStart={() => void sendEvent("START_LESSON")} />;
+      content = <IntroPanel scenario={scenario} coach={coach} busy={pending === "event"} error={pending === null ? error : null} coachEnabled={coachEnabled} voiceEnabled={voiceEnabled} onStart={() => void sendEvent("START_LESSON")} />;
       break;
     case "SCENARIO_PLAYING":
       content = (
