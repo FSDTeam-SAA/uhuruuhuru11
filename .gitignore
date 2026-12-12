@@ -14,8 +14,6 @@
 /coverage
 
 # environment
-.env
-.env.*
 !.env.example
 
 # next.js
@@ -46,3 +44,4 @@ yarn-error.log*
 next-env.d.ts
 /.history
 /.data/
+config.bat
