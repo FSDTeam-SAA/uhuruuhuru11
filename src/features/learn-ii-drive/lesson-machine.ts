@@ -89,11 +89,11 @@ export function coachAvailableIn(state: PersistedState) {
 }
 
 export const methodology = [
-  { key: "see", brand: "See it", label: "Watch" },
-  { key: "experience", brand: "Experience it", label: "Decide" },
-  { key: "learn", brand: "Learn it", label: "Understand" },
-  { key: "practice", brand: "Practice it", label: "Practice" },
-  { key: "master", brand: "Master it", label: "Master" },
+  { key: "see", brand: "II See", label: "Watch" },
+  { key: "experience", brand: "II Experience", label: "Decide" },
+  { key: "learn", brand: "II Learn", label: "Understand" },
+  { key: "practice", brand: "II Practice", label: "Practice" },
+  { key: "master", brand: "II Master", label: "Master" },
 ] as const;
 
 export function methodologyStep(state: PersistedState) {

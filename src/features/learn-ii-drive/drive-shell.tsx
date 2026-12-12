@@ -59,7 +59,7 @@ export function DriveShell({ children, links, wide = false }: { children: ReactN
               Interactive · Inclusive · Real-World Learning
             </p>
           </div>
-          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-gold-light/80">See it · Learn it · Experience it · Practice it · Master it</p>
+          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-gold-light/80">II See · II Learn · II Experience · II Practice · II Master</p>
         </div>
       </footer>
     </div>

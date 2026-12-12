@@ -10,11 +10,11 @@ import { loginDisabled } from "@/features/learn-ii-drive/server/config";
 import { academyLinks } from "@/features/learn-ii-drive/server/learnworlds";
 
 const pillars = [
-  { icon: Eye, brand: "See it", text: "Watch a realistic road situation unfold from the driver's seat." },
-  { icon: Brain, brand: "Learn it", text: "Understand what triggered it and how it feels in the moment." },
-  { icon: Target, brand: "Experience it", text: "Make your own decision and see where it could lead." },
-  { icon: Flame, brand: "Practice it", text: "Talk it through with your AI coach and watch the safer response." },
-  { icon: ShieldCheck, brand: "Master it", text: "Lock in the key takeaway and carry it onto the road." },
+  { icon: Eye, brand: "II SEE", text: "Watch a realistic road situation unfold from the driver's seat." },
+  { icon: Brain, brand: "II LEARN", text: "Understand what triggered it and how it feels in the moment." },
+  { icon: Target, brand: "II EXPERIENCE", text: "Make your own decision and see where it could lead." },
+  { icon: Flame, brand: "II PRACTICE", text: "Talk it through with your AI coach and watch the safer response." },
+  { icon: ShieldCheck, brand: "II MASTER", text: "Lock in the key takeaway and carry it onto the road." },
 ];
 
 export default async function Home() {
@@ -34,7 +34,7 @@ export default async function Home() {
         <div className="relative grid items-center gap-6 px-6 py-10 sm:px-10 sm:py-14 lg:grid-cols-[1.15fr_0.85fr] lg:py-16">
           <div className="order-2 grid gap-6 lg:order-1">
             <p className="eyebrow">Interactive driving education</p>
-            <h1 className="text-5xl font-black leading-[1.05] sm:text-6xl lg:text-7xl">Learn Smarter.<br /><span className="gold-text">Drive Safer.</span></h1>
+            <h1 className="text-5xl font-black leading-[1.05] sm:text-6xl lg:text-7xl">Learn Better,<br /><span className="gold-text">Drive Better</span></h1>
             <p className="max-w-lg text-lg leading-relaxed text-muted-foreground">Your personal AI coach. Real-world situations. Better decisions.</p>
             <div className="flex flex-wrap gap-3">
               <Button asChild className="min-h-12 px-7 text-base">

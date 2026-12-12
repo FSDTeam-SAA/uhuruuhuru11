@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { getToken } from "next-auth/jwt";
-import { guestCookie, guestIdPattern, loginDisabled, voiceEnabled } from "@/features/learn-ii-drive/server/config";
+import { liveKitOrigin } from "@/features/learn-ii-drive/livekit-origin";
+import { envValue, guestCookie, guestIdPattern, loginDisabled, voiceEnabled } from "@/features/learn-ii-drive/server/config";
 
 /** Interactive lesson pages are the only place the microphone may be requested. */
 const lessonPage = /^\/learn\/[a-z0-9-]{1,40}\/?$/;
@@ -10,7 +11,10 @@ export async function proxy(request: NextRequest) {
   const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
   const isDev = process.env.NODE_ENV !== "production";
   const { pathname } = request.nextUrl;
-  const microphone = lessonPage.test(pathname) && voiceEnabled();
+  const liveOrigin = pathname === "/learn/avatar" && envValue("LIVEAVATAR_API_KEY") ? liveKitOrigin() : undefined;
+  const microphone = Boolean(liveOrigin) || (lessonPage.test(pathname) && voiceEnabled());
+  // LiveKit signals over wss and validates the room over https on the same host.
+  const liveSources = liveOrigin ? [liveOrigin, liveOrigin.replace(/^wss:/, "https:")] : [];
   const apiOrigin = process.env.NEXT_PUBLIC_API_URL
     ? new URL(process.env.NEXT_PUBLIC_API_URL).origin
     : "";
@@ -23,7 +27,7 @@ export async function proxy(request: NextRequest) {
     "font-src 'self'",
     // Coach replies play from same-origin blob URLs.
     "media-src 'self' blob:",
-    ["connect-src 'self'", apiOrigin, isDev && "ws: wss:"].filter(Boolean).join(" "),
+    ["connect-src 'self'", apiOrigin, ...liveSources, isDev && "ws: wss:"].filter(Boolean).join(" "),
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",
