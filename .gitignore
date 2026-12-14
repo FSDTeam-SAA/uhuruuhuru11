@@ -44,4 +44,8 @@ yarn-error.log*
 next-env.d.ts
 /.history
 /.data/
-config.bat
+
+# env files (secrets) - restored after malware removed the rule
+.env
+.env.*
+!.env.example
