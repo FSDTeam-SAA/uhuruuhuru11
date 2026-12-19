@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { ImagePlus, ImageIcon, LoaderCircle, Maximize2, Mic, MicOff, RotateCcw, Send, Square, Volume2, VolumeX, X } from "lucide-react";
+import { AudioLines, ImagePlus, ImageIcon, LoaderCircle, Maximize2, Mic, MicOff, PhoneOff, RotateCcw, Send, Square, Volume2, VolumeX, X } from "lucide-react";
 import { forwardRef, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -9,6 +9,7 @@ import { coachTurnResponseSchema, lessonRequest, LessonRequestError, postJson, t
 import { DocumentLink } from "../document-link";
 import type { CoachProfile } from "../server/coach-config";
 import type { useCoachAudio } from "./use-coach-audio";
+import { useRealtimeCall } from "./use-realtime-call";
 import { maxRecordingSeconds, useVoiceRecorder } from "./use-voice-recorder";
 
 type Phase = "idle" | "processing";
@@ -21,6 +22,8 @@ type CoachPanelProps = {
   session: SessionSnapshot;
   coachEnabled: boolean;
   voiceEnabled: boolean;
+  /** Live two-way voice call (OpenAI Realtime); tap-to-talk and typing work without it. */
+  realtimeEnabled?: boolean;
   onSession: (session: SessionSnapshot) => void;
   onAuthError: (error: LessonRequestError) => void;
   /** Shared with the rest of the lesson so only one coach reply plays at a time. */
@@ -78,7 +81,7 @@ function useAutoScroll(dependency: number) {
 }
 
 export const CoachPanel = forwardRef<HTMLElement, CoachPanelProps>(function CoachPanel(
-  { variant = "panel", coach, session, coachEnabled, voiceEnabled, onSession, onAuthError, audio },
+  { variant = "panel", coach, session, coachEnabled, voiceEnabled, realtimeEnabled = false, onSession, onAuthError, audio },
   ref,
 ) {
   const [phase, setPhase] = useState<Phase>("idle");
@@ -138,10 +141,23 @@ export const CoachPanel = forwardRef<HTMLElement, CoachPanelProps>(function Coac
   }
 
   const recorder = useVoiceRecorder(sendAudio);
+  const call = useRealtimeCall({ sessionId: session.id, onSession, onAuthError });
+  const callActive = call.status.phase !== "idle";
+  const callLive = call.status.phase === "live";
+  const { refreshContext } = call;
+  // When the lesson moves on during a call (for example after a decision), the coach is told.
+  useEffect(() => { void refreshContext(); }, [session.state, refreshContext]);
   const listening = recorder.state === "recording";
-  const speaking = audio.status?.state === "playing";
+  const speaking = audio.status?.state === "playing" || (callLive && call.status.activity === "speaking");
   const thinking = phase === "processing" || recorder.state === "requesting";
-  const canSend = coachEnabled && !thinking && !listening && (draft.trim().length > 0 || attachment !== null);
+  const canSend = coachEnabled && !thinking && !listening && !callActive && (draft.trim().length > 0 || attachment !== null);
+
+  function startLive() {
+    audio.stop();
+    recorder.cancel();
+    setError(null);
+    void call.start();
+  }
 
   function toggleMic() {
     if (listening) {
@@ -193,6 +209,8 @@ export const CoachPanel = forwardRef<HTMLElement, CoachPanelProps>(function Coac
 
   const micBlocked = recorder.state === "denied" || recorder.state === "unsupported";
   const status = !coachEnabled ? { label: "Coach offline", tone: "muted" as const }
+    : call.status.phase === "connecting" ? { label: "Connecting live call…", tone: "muted" as const }
+    : callLive ? { label: call.status.activity === "speaking" ? "Live · coach speaking" : call.status.activity === "thinking" ? "Live · coach thinking" : "Live · listening", tone: "emerald" as const }
     : listening ? { label: `Listening… ${recorder.seconds}s`, tone: "gold" as const }
     : thinking ? { label: recorder.state === "requesting" ? "Waiting for microphone…" : "Thinking…", tone: "muted" as const }
     : speaking ? { label: "Speaking", tone: "emerald" as const }
@@ -274,7 +292,7 @@ export const CoachPanel = forwardRef<HTMLElement, CoachPanelProps>(function Coac
                 {hasPhoto && <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-gold"><ImageIcon aria-hidden="true" className="size-3.5" /> Photo shared</span>}
                 <p className="whitespace-pre-wrap">{text}</p>
               </div>
-              {!mine && voiceEnabled && (
+              {!mine && voiceEnabled && message.via !== "live" && (
                 <div className="flex flex-wrap items-center gap-2">
                   {playback === "playing" ? (
                     <Button variant="ghost" size="sm" className="min-h-9 text-emerald" onClick={audio.stop}><VolumeX aria-hidden="true" /> Stop</Button>
@@ -328,7 +346,39 @@ export const CoachPanel = forwardRef<HTMLElement, CoachPanelProps>(function Coac
           </div>
         )}
 
-        {listening ? (
+        {call.status.message && !callActive && (
+          <div role="alert" className="grid justify-items-start gap-2 rounded-xl border border-danger/40 bg-danger/10 px-3 py-2 text-sm">
+            <p>{call.status.message}</p>
+          </div>
+        )}
+        {callActive ? (
+          <div className="grid gap-3 rounded-xl border border-emerald/40 bg-emerald/10 p-3" role="group" aria-label="Live call with your coach">
+            <div className="flex items-center gap-3">
+              <span className="relative grid size-10 shrink-0 place-items-center">
+                {callLive && <span aria-hidden="true" className="drive-pulse absolute inset-0 rounded-full bg-emerald/40" />}
+                {callLive ? <AudioLines aria-hidden="true" className="relative size-5 text-emerald" /> : <LoaderCircle aria-hidden="true" className="size-5 animate-spin text-emerald" />}
+              </span>
+              <p className="min-w-0 flex-1 text-sm">
+                <span className="font-semibold">
+                  {!callLive ? "Connecting…" : call.status.muted ? "Microphone muted" : call.status.activity === "speaking" ? `${coach.name} is speaking` : call.status.activity === "thinking" ? `${coach.name} is thinking…` : "Listening — just talk"}
+                </span>
+                <span className="block text-xs text-muted-foreground">
+                  {callLive ? `${Math.floor(call.status.secondsLeft / 60)}:${String(call.status.secondsLeft % 60).padStart(2, "0")} left · interrupt any time` : "Allow the microphone if your browser asks"}
+                </span>
+              </p>
+              {callLive && (
+                <Button type="button" variant="outline" size="icon" className="size-11 shrink-0" onClick={call.toggleMute} aria-pressed={call.status.muted} aria-label={call.status.muted ? "Unmute microphone" : "Mute microphone"}>
+                  {call.status.muted ? <MicOff aria-hidden="true" /> : <Mic aria-hidden="true" />}
+                </Button>
+              )}
+              <Button type="button" variant="destructive" className="min-h-11 shrink-0" onClick={() => call.end()}>
+                <PhoneOff aria-hidden="true" /> End call
+              </Button>
+            </div>
+            {call.status.message && <p role="alert" className="text-sm text-danger">{call.status.message}</p>}
+            {call.status.audioBlocked && <Button type="button" variant="outline" className="min-h-11 justify-self-start" onClick={() => void call.resumeAudio()}><Volume2 aria-hidden="true" /> Tap to hear {coach.name}</Button>}
+          </div>
+        ) : listening ? (
           <div className="flex items-center gap-3 rounded-xl border border-gold/40 bg-gold/10 p-3" role="group" aria-label="Recording">
             <span className="relative grid size-10 shrink-0 place-items-center">
               <span aria-hidden="true" className="drive-pulse absolute inset-0 rounded-full bg-danger/50" />
@@ -341,7 +391,7 @@ export const CoachPanel = forwardRef<HTMLElement, CoachPanelProps>(function Coac
             </button>
           </div>
         ) : (
-          <form onSubmit={submitText} className="flex items-end gap-2">
+          <form onSubmit={submitText} className="flex min-w-0 items-end gap-2">
             <input ref={fileInput} type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" tabIndex={-1} onChange={(event) => void pickImage(event)} />
             <Button type="button" variant="outline" size="icon" className="size-12 shrink-0 rounded-xl" aria-label="Share a photo"
               disabled={!coachEnabled || thinking} onClick={() => fileInput.current?.click()}>
@@ -357,9 +407,15 @@ export const CoachPanel = forwardRef<HTMLElement, CoachPanelProps>(function Coac
               disabled={!coachEnabled}
               onChange={(event) => setDraft(event.target.value)}
               onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) submitText(event); }}
-              placeholder={coachEnabled ? "Type a message…" : "Chat is switched off"}
-              className="max-h-32 min-h-12 min-w-0 flex-1 resize-none rounded-xl border border-input bg-background px-3 py-3 text-base outline-none focus-visible:border-ring disabled:opacity-60 sm:text-sm"
+              placeholder={coachEnabled ? "Message…" : "Chat is off"}
+              className="max-h-32 min-h-12 w-0 min-w-0 flex-1 resize-none rounded-xl border border-input bg-background px-3 py-3 text-base outline-none focus-visible:border-ring disabled:opacity-60 sm:text-sm"
             />
+            {realtimeEnabled && !canSend && (
+              <Button type="button" variant="outline" className="min-h-12 shrink-0 rounded-xl px-3" onClick={startLive}
+                disabled={!coachEnabled || thinking} aria-label={`Start a live voice call with ${coach.name}`}>
+                <AudioLines aria-hidden="true" /><span className="hidden sm:inline">Talk live</span>
+              </Button>
+            )}
             {canSend ? (
               <Button type="submit" size="icon" className="size-12 shrink-0 rounded-xl" aria-label="Send message"><Send aria-hidden="true" /></Button>
             ) : (
@@ -374,7 +430,7 @@ export const CoachPanel = forwardRef<HTMLElement, CoachPanelProps>(function Coac
         )}
 
         <div className="flex flex-wrap gap-1.5">
-          {(session.messages.length === 0 && page ? [] : suggestions[session.state] ?? []).map((text) => (
+          {(session.messages.length === 0 && page) || callActive ? [] : (suggestions[session.state] ?? []).map((text) => (
             <button key={text} type="button" disabled={thinking || listening || !coachEnabled}
               onClick={() => ask(text)}
               className="min-h-9 cursor-pointer rounded-full border border-border px-3 text-xs text-muted-foreground transition-colors hover:border-gold/50 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50">
@@ -385,7 +441,7 @@ export const CoachPanel = forwardRef<HTMLElement, CoachPanelProps>(function Coac
       </div>
 
       <p className="border-t border-border px-4 py-2.5 text-[0.7rem] leading-relaxed text-muted-foreground">
-        AI coach · Replies are generated by AI from approved lesson content and may be imperfect. Voice messages are transcribed and photos are used for one reply; neither is stored. Share only road or driving images.
+        AI coach · Replies are generated by AI from approved lesson content and may be imperfect. Voice messages and live calls are transcribed so the conversation can be saved as text; the audio itself is not stored, and photos are used for one reply only. Share only road or driving images.
         {coach.placeholderPhoto && " Coach photo pending academy approval."}
       </p>
     </section>

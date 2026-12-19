@@ -4,7 +4,7 @@ import { DocumentLink } from "@/features/learn-ii-drive/document-link";
 import { listScenarios } from "@/features/learn-ii-drive/scenarios";
 import { learningAccess } from "@/features/learn-ii-drive/server/access";
 import { coachProfile } from "@/features/learn-ii-drive/server/coach-config";
-import { coachEnabled, voiceEnabled } from "@/features/learn-ii-drive/server/config";
+import { coachEnabled, realtimeEnabled, voiceEnabled } from "@/features/learn-ii-drive/server/config";
 import { openCoachSession } from "@/features/learn-ii-drive/server/orchestrator";
 import { driveStoreConfigured } from "@/features/learn-ii-drive/server/store";
 import { AccessProblem } from "@/features/learn-ii-drive/ui/access-problem";
@@ -35,6 +35,6 @@ export default async function CoachRoute() {
   }
   return (
     <CoachPage coach={coachProfile()} initial={initial} lesson={{ id: scenario.id, title: scenario.title }}
-      coachEnabled={coachEnabled()} voiceEnabled={voiceEnabled()} />
+      coachEnabled={coachEnabled()} voiceEnabled={voiceEnabled()} realtimeEnabled={realtimeEnabled()} />
   );
 }

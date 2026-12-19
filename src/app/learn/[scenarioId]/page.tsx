@@ -2,7 +2,7 @@ import { notFound, redirect } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { learningAccess } from "@/features/learn-ii-drive/server/access";
 import { coachProfile } from "@/features/learn-ii-drive/server/coach-config";
-import { coachEnabled, voiceEnabled } from "@/features/learn-ii-drive/server/config";
+import { coachEnabled, realtimeEnabled, voiceEnabled } from "@/features/learn-ii-drive/server/config";
 import { academyLinks } from "@/features/learn-ii-drive/server/learnworlds";
 import { openLesson } from "@/features/learn-ii-drive/server/orchestrator";
 import { driveStoreConfigured } from "@/features/learn-ii-drive/server/store";
@@ -47,6 +47,7 @@ export default async function LessonPage({ params }: { params: Promise<{ scenari
       initial={initial}
       coachEnabled={coachEnabled()}
       voiceEnabled={voiceEnabled()}
+      realtimeEnabled={realtimeEnabled()}
       courseUrl={student.review ? null : course ?? null}
       relaunchUrl={student.launch && course ? course : `/login?callbackUrl=${encodeURIComponent(`/learn/${scenario.id}`)}`}
     />

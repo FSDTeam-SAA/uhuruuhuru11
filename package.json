@@ -14,7 +14,8 @@
     "commit": "cz",
     "prepare": "husky",
     "security:audit": "npm audit --audit-level=moderate",
-    "security:signatures": "npm audit signatures"
+    "security:signatures": "npm audit signatures",
+    "check:ai": "node scripts/check-ai.mjs"
   },
   "dependencies": {
     "@hookform/resolvers": "7.0.5",

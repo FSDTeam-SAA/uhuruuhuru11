@@ -18,16 +18,17 @@ type Props = {
   lesson: { id: string; title: string };
   coachEnabled: boolean;
   voiceEnabled: boolean;
+  realtimeEnabled: boolean;
 };
 
 const abilities = [
-  { icon: Mic, label: "Talk out loud", text: "Tap the mic and ask in your own words." },
+  { icon: Mic, label: "Talk out loud", text: "Start a live call, or tap the mic to record a question." },
   { icon: Type, label: "Type a question", text: "Prefer quiet? Write it instead." },
   { icon: ImagePlus, label: "Share a photo", text: "Show a road situation you want explained." },
 ] as const;
 
 /** Full-page version of the coach chat; it shares the conversation with the in-lesson panel. */
-export function CoachPage({ coach, initial, lesson, coachEnabled, voiceEnabled }: Props) {
+export function CoachPage({ coach, initial, lesson, coachEnabled, voiceEnabled, realtimeEnabled }: Props) {
   const [session, setSession] = useState(initial);
   const [fatal, setFatal] = useState<LessonRequestError | null>(null);
   const audio = useCoachAudio(session.id);
@@ -115,7 +116,7 @@ export function CoachPage({ coach, initial, lesson, coachEnabled, voiceEnabled }
         </section>
       </aside>
 
-      <CoachPanel ref={panel} variant="page" coach={coach} session={session} coachEnabled={coachEnabled} voiceEnabled={voiceEnabled}
+      <CoachPanel ref={panel} variant="page" coach={coach} session={session} coachEnabled={coachEnabled} voiceEnabled={voiceEnabled} realtimeEnabled={realtimeEnabled}
         audio={audio} onSession={setSession} onAuthError={setFatal} />
     </div>
   );

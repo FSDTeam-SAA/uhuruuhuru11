@@ -41,6 +41,9 @@ Full-height conversation with the same voice / text / photo composer. Desktop si
 ## Coach chat (every step)
 The chat panel sits beside the lesson from the introduction onward (mobile: floating "Ask coach" button). One composer: share photo, type, or tap the mic. Photos (JPEG/PNG/WebP, shrunk on the device and re-encoded on the server) are used for one reply and not stored; voice is transcribed and discarded. When the AI is not configured the composer is shown disabled with an explanation.
 
+## Live voice call
+"Talk live" (next to the microphone) starts a real-time spoken conversation after the student taps it; the browser asks for the microphone then, never earlier. A live bar replaces the message box: Connecting → Listening / Coach thinking / Coach speaking, with mute, End call and a time-left counter (5 minutes). The student can interrupt the coach. Finished turns appear in the same conversation as text. The call ends on End call, timer expiry, leaving the page or a lost connection (microphone and connection are released each time). If live voice is unavailable, blocked or fails, the student is told why and can use tap-to-talk or typing. A mid-call lesson step change updates the coach's context.
+
 ## Coach panel states
 Ready · Listening (with timer, 60 s max) · Thinking · Speaking · Needs attention (with Retry) · Microphone blocked (instructions + typing fallback + retry mic) · Microphone unavailable (typing) · Coach offline (not configured).
 

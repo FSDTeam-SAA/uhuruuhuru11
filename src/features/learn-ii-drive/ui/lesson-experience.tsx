@@ -30,6 +30,7 @@ type Props = {
   initial: SessionSnapshot;
   coachEnabled: boolean;
   voiceEnabled: boolean;
+  realtimeEnabled: boolean;
   courseUrl: string | null;
   relaunchUrl: string;
 };
@@ -38,7 +39,7 @@ type Props = {
  * Client view of one lesson session. It renders whatever state the server confirmed and only
  * *requests* transitions; it never decides on its own that a step (or the lesson) is complete.
  */
-export function LessonExperience({ scenario, coach, initial, coachEnabled, voiceEnabled, courseUrl, relaunchUrl }: Props) {
+export function LessonExperience({ scenario, coach, initial, coachEnabled, voiceEnabled, realtimeEnabled, courseUrl, relaunchUrl }: Props) {
   const [session, setSession] = useState(initial);
   const [pending, setPending] = useState<Pending>(null);
   const [error, setError] = useState<string | null>(null);
@@ -268,7 +269,7 @@ export function LessonExperience({ scenario, coach, initial, coachEnabled, voice
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_23rem] xl:grid-cols-[minmax(0,1fr)_25rem]">
         <div ref={stage} key={session.state} className="drive-rise min-w-0">{content}</div>
         <div className="lg:sticky lg:top-20">
-          <CoachPanel ref={coachPanel} coach={coach} session={session} coachEnabled={coachEnabled} voiceEnabled={voiceEnabled}
+          <CoachPanel ref={coachPanel} coach={coach} session={session} coachEnabled={coachEnabled} voiceEnabled={voiceEnabled} realtimeEnabled={realtimeEnabled}
             audio={audio} onSession={setSession} onAuthError={setFatal} />
         </div>
       </div>

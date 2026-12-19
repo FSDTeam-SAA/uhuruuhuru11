@@ -1,5 +1,7 @@
 # Live photo-avatar demo
 
+> **Paused.** Live voice now ships through OpenAI Realtime in the coach panel (see `IMPLEMENTATION_PLAN.md`). This demo is untouched and switched off by its flags. Known issues found when reviewing it against the LiveAvatar docs: the male voice maps to `onyx`, which is not a valid OpenAI realtime voice (use `cedar`; `marin` for female); sandbox mode only supports LiveAvatar's stock avatar and ends sessions after about a minute, so custom photo avatars need paid mode; the docs list no transcript events for connector sessions; custom avatar creation is a paid add-on with 2 creations per slot per billing cycle and an alpha endpoint.
+
 Page: `/learn/avatar` (optional `?lesson=<scenario id>`). It is not linked from the navigation yet.
 
 **Status: not tested against LiveAvatar.** The provider calls come from the earlier prototype (commit `3adae5a`); custom photo avatars and live sessions have never been run with real credentials.

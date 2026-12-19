@@ -75,6 +75,9 @@ const schema = [
     owner TEXT PRIMARY KEY, name TEXT NOT NULL, voice TEXT NOT NULL, avatar_id TEXT,
     consent_version TEXT NOT NULL, consent_at TEXT NOT NULL, state TEXT NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS lesson_live_calls (
+    owner TEXT PRIMARY KEY, session_id TEXT NOT NULL, lease TEXT NOT NULL, call_id TEXT, expires_at BIGINT NOT NULL
+  )`,
   `CREATE TABLE IF NOT EXISTS drive_live (
     owner TEXT PRIMARY KEY, lease TEXT NOT NULL, provider_id TEXT, expires_at BIGINT NOT NULL
   )`,

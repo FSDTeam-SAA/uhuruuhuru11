@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { CoachMessage, SessionSnapshot, SyncStatus } from "../contracts";
 import { coachMessageSchema, syncStatusSchema } from "../contracts";
@@ -141,6 +141,20 @@ export async function addMessage(owner: string, sessionId: string, role: CoachMe
     INSERT INTO lesson_messages (id, session_id, owner, role, text, via, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)
   `, [id, sessionId, owner, role, text, via, now()]);
   return id;
+}
+
+/**
+ * Saves a message under an id derived from `key`, so retrying the same request never duplicates it.
+ * Returns false when the message was already saved.
+ */
+export async function addMessageOnce(owner: string, sessionId: string, role: CoachMessage["role"], text: string, via: CoachMessage["via"], key: string) {
+  const hex = createHash("sha256").update(key).digest("hex");
+  // Shaped as a version-5 UUID so it passes the same id validation as generated ids.
+  const id = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+  return Boolean(await queryOne(`
+    INSERT INTO lesson_messages (id, session_id, owner, role, text, via, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)
+    ON CONFLICT (id) DO NOTHING RETURNING id
+  `, [id, sessionId, owner, role, text, via, now()]));
 }
 
 export async function listMessages(sessionId: string, limit = 200) {

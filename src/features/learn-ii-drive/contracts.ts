@@ -5,7 +5,7 @@ export const coachMessageSchema = z.object({
   id: z.string(),
   role: z.enum(["student", "coach"]),
   text: z.string(),
-  via: z.enum(["voice", "text", "system"]),
+  via: z.enum(["voice", "text", "system", "live"]),
   createdAt: z.string(),
 });
 
@@ -46,6 +46,19 @@ export const coachTurnResponseSchema = z.object({
   /** Set when the transcript was saved but the coach could not answer; the student may retry. */
   coachError: z.string().nullable(),
 });
+
+export const liveStartSchema = z.object({ sdp: z.string().min(20).max(16_384).startsWith("v=0") }).strict();
+export const liveStartResponseSchema = z.object({ sdp: z.string(), lease: z.uuid(), expiresAt: z.number() });
+export const liveTurnSchema = z.object({
+  lease: z.uuid(),
+  /** The provider's conversation item id; with the lease it makes saving a turn idempotent. */
+  itemId: z.string().regex(/^[\w-]{1,64}$/),
+  role: z.enum(["student", "coach"]),
+  text: z.string().trim().min(1).max(2000),
+}).strict();
+export const liveTurnResponseSchema = z.object({ session: sessionSnapshotSchema });
+export const liveLeaseSchema = z.object({ lease: z.uuid() }).strict();
+export const liveContextResponseSchema = z.object({ instructions: z.string() });
 
 export class LessonRequestError extends Error {
   constructor(public status: number, message: string, public code?: string) {

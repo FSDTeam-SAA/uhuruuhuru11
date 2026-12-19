@@ -22,14 +22,14 @@ function scenarioOrThrow(id: string) {
   return scenario;
 }
 
-async function sessionOrThrow(student: DriveStudent, sessionId: string) {
+export async function sessionOrThrow(student: DriveStudent, sessionId: string) {
   const session = await getSession(student.owner, sessionId);
   if (!session) throw new DriveError(404, "This lesson session was not found. Reopen the lesson to continue.", "session-not-found");
   if (session.abandonedAt) throw new DriveError(409, "This attempt was restarted. Reload the lesson to continue.", "session-restarted");
   return { session, scenario: scenarioOrThrow(session.scenarioId) };
 }
 
-async function limit(bucket: string, owner: string, count: number, windowMs: number, message: string) {
+export async function limit(bucket: string, owner: string, count: number, windowMs: number, message: string) {
   if (!(await allowAction(bucket, owner, count, windowMs))) throw new DriveError(429, message, "rate-limited");
 }
 

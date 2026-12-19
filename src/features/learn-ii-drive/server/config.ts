@@ -22,10 +22,26 @@ export function voiceEnabled() {
   return coachEnabled() && process.env.DRIVE_VOICE_ENABLED !== "false";
 }
 
+/** Live two-way voice (OpenAI Realtime over WebRTC) can be switched off while tap-to-talk stays available. */
+export function realtimeEnabled() {
+  return voiceEnabled() && process.env.DRIVE_REALTIME_ENABLED !== "false";
+}
+
+/** Voices OpenAI documents for Realtime sessions. */
+const realtimeVoices = new Set(["alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse", "marin", "cedar"]);
+
 export const aiModels = {
   coach: () => envValue("OPENAI_COACH_MODEL") ?? "gpt-4o-mini",
   transcribe: () => envValue("OPENAI_TRANSCRIBE_MODEL") ?? "gpt-4o-mini-transcribe",
   speech: () => envValue("OPENAI_TTS_MODEL") ?? "gpt-4o-mini-tts",
+  // The mini model costs about a third of the full one; set OPENAI_REALTIME_MODEL to upgrade.
+  realtime: () => envValue("OPENAI_REALTIME_MODEL") ?? "gpt-realtime-2.1-mini",
+  realtimeTranscribe: () => envValue("OPENAI_REALTIME_TRANSCRIBE_MODEL") ?? "gpt-4o-mini-transcribe",
+  realtimeVoice: () => {
+    // An unknown voice would make every live call fail to start, so fall back to the default.
+    const voice = envValue("OPENAI_REALTIME_VOICE");
+    return voice && realtimeVoices.has(voice) ? voice : "marin";
+  },
 };
 
 /**

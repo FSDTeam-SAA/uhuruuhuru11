@@ -10,6 +10,23 @@ export class ProviderError extends Error {
   }
 }
 
+const providerErrorBody = z.object({ error: z.object({ code: z.string().nullish(), type: z.string().nullish() }) });
+
+/**
+ * Students only ever see a friendly message, so operators need the real cause in the server log
+ * (invalid key, no quota, unknown model). Only OpenAI's error code and type are logged: never the
+ * key, the error message (it can echo part of the key) or any student content.
+ */
+export async function logProviderFailure(operation: string, failure: ProviderError, response?: Response) {
+  let code: string | null | undefined;
+  let type: string | null | undefined;
+  if (response) {
+    const parsed = providerErrorBody.safeParse(await response.json().catch(() => null));
+    if (parsed.success) ({ code, type } = parsed.data.error);
+  }
+  console.error(JSON.stringify({ event: "ai_provider_failure", provider: "openai", operation, kind: failure.kind, status: failure.status, code: code ?? null, type: type ?? null }));
+}
+
 function key() {
   const value = envValue("OPENAI_API_KEY");
   if (!value) throw new ProviderError("not-configured");
@@ -23,13 +40,24 @@ async function call(path: string, init: RequestInit, timeoutMs: number) {
     const response = await fetch(`${base}${path}`, {
       ...init, headers, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(timeoutMs),
     });
-    if (!response.ok) throw new ProviderError("rejected", response.status);
+    if (!response.ok) {
+      const failure = new ProviderError("rejected", response.status);
+      await logProviderFailure(path, failure, response);
+      throw failure;
+    }
     return response;
   } catch (error) {
     if (error instanceof ProviderError) throw error;
-    if (error instanceof DOMException && error.name === "TimeoutError") throw new ProviderError("timeout");
-    throw new ProviderError("rejected");
+    const failure = new ProviderError(error instanceof DOMException && error.name === "TimeoutError" ? "timeout" : "rejected");
+    await logProviderFailure(path, failure);
+    throw failure;
   }
+}
+
+async function invalidResponse(operation: string) {
+  const failure = new ProviderError("invalid-response");
+  await logProviderFailure(operation, failure);
+  return failure;
 }
 
 /** A stable, non-reversible student identifier lets the provider apply abuse protections without PII. */
@@ -58,7 +86,7 @@ export async function chatComplete(messages: ChatMessage[], owner: string, maxTo
   }, 25_000);
   const parsed = chatResponse.safeParse(await response.json().catch(() => null));
   const text = parsed.success ? parsed.data.choices[0].message.content?.trim() : undefined;
-  if (!text) throw new ProviderError("invalid-response");
+  if (!text) throw await invalidResponse("/chat/completions");
   return text;
 }
 
@@ -70,7 +98,7 @@ export async function transcribe(audio: Blob, filename: string) {
   form.set("response_format", "json");
   const response = await call("/audio/transcriptions", { method: "POST", body: form }, 30_000);
   const parsed = z.object({ text: z.string() }).safeParse(await response.json().catch(() => null));
-  if (!parsed.success) throw new ProviderError("invalid-response");
+  if (!parsed.success) throw await invalidResponse("/audio/transcriptions");
   return parsed.data.text.trim();
 }
 
@@ -81,6 +109,6 @@ export async function synthesize(text: string, voice: string, style: string) {
     body: JSON.stringify({ model: aiModels.speech(), input: text, voice, instructions: style, response_format: "mp3" }),
   }, 30_000);
   const type = response.headers.get("content-type") ?? "";
-  if (!type.startsWith("audio/")) throw new ProviderError("invalid-response");
+  if (!type.startsWith("audio/")) throw await invalidResponse("/audio/speech");
   return response;
 }
