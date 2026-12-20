@@ -3,10 +3,10 @@ import { Button } from "@/components/ui/button";
 import { DocumentLink } from "@/features/learn-ii-drive/document-link";
 import { listScenarios } from "@/features/learn-ii-drive/scenarios";
 import { learningAccess } from "@/features/learn-ii-drive/server/access";
-import { coachProfile } from "@/features/learn-ii-drive/server/coach-config";
 import { coachEnabled, realtimeEnabled, voiceEnabled } from "@/features/learn-ii-drive/server/config";
 import { openCoachSession } from "@/features/learn-ii-drive/server/orchestrator";
 import { driveStoreConfigured } from "@/features/learn-ii-drive/server/store";
+import { coachFor } from "@/features/learn-ii-drive/server/voice-coach";
 import { AccessProblem } from "@/features/learn-ii-drive/ui/access-problem";
 import { CoachPage } from "@/features/learn-ii-drive/ui/coach-page";
 import { StatusScreen } from "@/features/learn-ii-drive/ui/status-screen";
@@ -24,8 +24,9 @@ export default async function CoachRoute() {
   // One lesson today; the coach follows whichever lesson the student started last once more are added.
   const scenario = listScenarios()[0];
   let initial;
+  let coach;
   try {
-    initial = await openCoachSession(student, scenario.id);
+    [initial, coach] = await Promise.all([openCoachSession(student, scenario.id), coachFor(student.owner)]);
   } catch {
     return (
       <StatusScreen icon="refresh" title="We couldn't open your coach" actions={<Button asChild className="min-h-12"><DocumentLink href="/learn/coach">Try again</DocumentLink></Button>}>
@@ -34,7 +35,7 @@ export default async function CoachRoute() {
     );
   }
   return (
-    <CoachPage coach={coachProfile()} initial={initial} lesson={{ id: scenario.id, title: scenario.title }}
+    <CoachPage coach={coach} initial={initial} lesson={{ id: scenario.id, title: scenario.title }}
       coachEnabled={coachEnabled()} voiceEnabled={voiceEnabled()} realtimeEnabled={realtimeEnabled()} />
   );
 }

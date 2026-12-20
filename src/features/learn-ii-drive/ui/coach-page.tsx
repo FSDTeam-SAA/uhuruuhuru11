@@ -1,13 +1,14 @@
 "use client";
 
 import Image from "next/image";
-import { ArrowRight, ImagePlus, Mic, PlayCircle, RotateCcw, Type } from "lucide-react";
+import { ArrowRight, ImagePlus, Mic, PlayCircle, RotateCcw, Type, UserPen } from "lucide-react";
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import type { LessonRequestError, SessionSnapshot } from "../contracts";
 import { methodology, methodologyStep } from "../lesson-machine";
 import type { CoachProfile } from "../server/coach-config";
 import { DocumentLink } from "../document-link";
+import { CoachCustomizer } from "./coach-customizer";
 import { CoachPanel } from "./coach-panel";
 import { StatusScreen } from "./status-screen";
 import { useCoachAudio } from "./use-coach-audio";
@@ -28,8 +29,9 @@ const abilities = [
 ] as const;
 
 /** Full-page version of the coach chat; it shares the conversation with the in-lesson panel. */
-export function CoachPage({ coach, initial, lesson, coachEnabled, voiceEnabled, realtimeEnabled }: Props) {
+export function CoachPage({ coach: initialCoach, initial, lesson, coachEnabled, voiceEnabled, realtimeEnabled }: Props) {
   const [session, setSession] = useState(initial);
+  const [coach, setCoach] = useState(initialCoach);
   const [fatal, setFatal] = useState<LessonRequestError | null>(null);
   const audio = useCoachAudio(session.id);
   const panel = useRef<HTMLElement>(null);
@@ -71,7 +73,7 @@ export function CoachPage({ coach, initial, lesson, coachEnabled, voiceEnabled, 
 
       {/* Phones: one slim strip so the conversation and message box stay on screen. */}
       <div className="panel-gold flex items-center gap-3 p-3 lg:hidden">
-        <Image src={coach.photo} alt={coach.photoAlt} width={44} height={44} priority className="size-11 shrink-0 rounded-xl object-cover ring-1 ring-gold/60" />
+        <Image src={coach.photo} unoptimized={coach.custom} alt={coach.photoAlt} width={44} height={44} priority className="size-11 shrink-0 rounded-xl object-cover ring-1 ring-gold/60" />
         <div className="min-w-0 flex-1">
           <p className="truncate font-display text-base font-bold leading-tight">{coach.name}</p>
           <p className="truncate text-xs text-muted-foreground">{lesson.title} · {finished ? "Complete" : methodology[step].label} · {stepLabel}</p>
@@ -81,14 +83,18 @@ export function CoachPage({ coach, initial, lesson, coachEnabled, voiceEnabled, 
 
       <aside aria-label="Coach and lesson context" className="hidden content-start gap-4 lg:grid">
         <section className="panel-gold grid justify-items-center gap-3 p-6 text-center">
-          <Image src={coach.photo} alt={coach.photoAlt} width={128} height={128} priority className="size-32 rounded-2xl object-cover ring-2 ring-gold/60" />
+          <Image src={coach.photo} unoptimized={coach.custom} alt={coach.photoAlt} width={128} height={128} priority className="size-32 rounded-2xl object-cover ring-2 ring-gold/60" />
           <div>
             <p className="eyebrow">{coach.title}</p>
             <h2 className="mt-1 text-3xl font-extrabold">{coach.name}</h2>
             <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
               Ask anything about road rage, staying calm behind the wheel, or the decision you made in the lesson.
             </p>
+            {coach.voice && <p className="mt-2 text-xs font-semibold text-gold-light">{coach.voice === "male" ? "Male" : "Female"} voice</p>}
           </div>
+          <CoachCustomizer coach={coach} voiceEnabled={voiceEnabled} onChange={setCoach} onAuthError={setFatal}>
+            <Button variant="outline" className="min-h-11 w-full"><UserPen aria-hidden="true" /> {coach.custom ? "Edit your coach" : "Create your own coach"}</Button>
+          </CoachCustomizer>
           <ul className="grid w-full gap-2 text-left">
             {abilities.map(({ icon: Icon, label, text }) => (
               <li key={label} className="flex gap-3 rounded-xl bg-background/50 p-3">
@@ -117,7 +123,7 @@ export function CoachPage({ coach, initial, lesson, coachEnabled, voiceEnabled, 
       </aside>
 
       <CoachPanel ref={panel} variant="page" coach={coach} session={session} coachEnabled={coachEnabled} voiceEnabled={voiceEnabled} realtimeEnabled={realtimeEnabled}
-        audio={audio} onSession={setSession} onAuthError={setFatal} />
+        audio={audio} onSession={setSession} onAuthError={setFatal} onCoachChange={setCoach} />
     </div>
   );
 }

@@ -1,12 +1,13 @@
-import type { CoachMessage } from "../contracts";
+import { photoMarker, type CoachMessage } from "../contracts";
 import { coachAvailableIn, type ClientEvent } from "../lesson-machine";
 import { getScenario, resolveChoice, type ScenarioDefinition } from "../scenarios";
 import type { DriveStudent } from "./access";
-import { coachProfile, coachVoice } from "./coach-config";
-import { coachReply, explainDecision } from "./coach-engine";
+import { speechStyle } from "./coach-config";
+import { coachReply, explainDecision, type TurnImage } from "./coach-engine";
 import { coachEnabled, voiceEnabled } from "./config";
 import { DriveError } from "./http";
 import { syncCompletion } from "./learnworlds";
+import { coachFor, voicesFor } from "./voice-coach";
 import {
   abandonSession, addMessage, applyEvent, completeSession, getDecision, getMessage, getSession,
   latestSession, listMessages, openSession, recordDecision, recordSync, saveExplanation, toSnapshot, type SessionRow,
@@ -77,7 +78,7 @@ async function generateExplanation(student: DriveStudent, session: SessionRow, s
     return;
   }
   try {
-    const text = await explainDecision(student.owner, scenario, choice, coachProfile().name);
+    const text = await explainDecision(student.owner, scenario, choice, (await coachFor(student.owner)).name);
     await saveExplanation(student.owner, session.id, text, "ai");
     await addMessage(student.owner, session.id, "coach", text, "text");
   } catch {
@@ -107,7 +108,7 @@ export async function retryExplanation(student: DriveStudent, sessionId: string)
   await limit("lesson-explanation", student.owner, 6, 10 * 60_000, "Please wait a few minutes before asking again.");
   const choice = resolveChoice(scenario, decision.choiceId)!;
   try {
-    const text = await explainDecision(student.owner, scenario, choice, coachProfile().name);
+    const text = await explainDecision(student.owner, scenario, choice, (await coachFor(student.owner)).name);
     await saveExplanation(student.owner, session.id, text, "ai");
     await addMessage(student.owner, session.id, "coach", text, "text");
   } catch {
@@ -132,10 +133,8 @@ export async function transcribeTurn(student: DriveStudent, sessionId: string, a
   return text.slice(0, 800);
 }
 
-/** Marker kept in the saved transcript; the image itself is used for one reply and never stored. */
-export const photoMarker = "[Photo] ";
 
-export async function coachTurn(student: DriveStudent, sessionId: string, text: string, via: CoachMessage["via"], image?: string) {
+export async function coachTurn(student: DriveStudent, sessionId: string, text: string, via: CoachMessage["via"], image?: TurnImage) {
   if (!coachEnabled()) throw new DriveError(503, "The AI coach is not available right now.", "coach-unavailable");
   const { session, scenario } = await sessionOrThrow(student, sessionId);
   if (!coachAvailableIn(session.state)) throw new DriveError(409, "The coach isn't available at this step.", "invalid-transition");
@@ -143,7 +142,8 @@ export async function coachTurn(student: DriveStudent, sessionId: string, text: 
   await limit("lesson-coach", "all", 2400, 3600_000, "The coach is busy. Please try again shortly.");
 
   if (image) await limit("lesson-image", student.owner, 15, 10 * 60_000, "You've shared a lot of photos. Please wait a few minutes.");
-  const saved = image ? `${photoMarker}${text || "I'm sharing a photo."}` : text;
+  // Only a newly shared photo is marked in the transcript; a follow-up question is saved as asked.
+  const saved = image && !image.earlier ? `${photoMarker}${text || "I'm sharing a photo."}` : text;
   const studentMessageId = await addMessage(student.owner, session.id, "student", saved, via);
   const advanced = (await applyEvent(student.owner, session.id, "COACH_MESSAGE")) ?? session;
   const decision = await getDecision(session.id);
@@ -151,7 +151,7 @@ export async function coachTurn(student: DriveStudent, sessionId: string, text: 
   let coachMessageId: string | null = null;
   let coachError: string | null = null;
   try {
-    const reply = await coachReply(student.owner, scenario, advanced.state, choice, coachProfile().name, await listMessages(session.id, 40), image);
+    const reply = await coachReply(student.owner, scenario, advanced.state, choice, (await coachFor(student.owner)).name, await listMessages(session.id, 40), image);
     coachMessageId = await addMessage(student.owner, session.id, "coach", reply, "text");
   } catch (error) {
     coachError = error instanceof ProviderError && error.kind === "timeout"
@@ -173,7 +173,7 @@ export async function retryCoachTurn(student: DriveStudent, sessionId: string) {
   const decision = await getDecision(session.id);
   const choice = decision ? resolveChoice(scenario, decision.choiceId) : null;
   try {
-    const reply = await coachReply(student.owner, scenario, session.state, choice, coachProfile().name, messages);
+    const reply = await coachReply(student.owner, scenario, session.state, choice, (await coachFor(student.owner)).name, messages);
     const coachMessageId = await addMessage(student.owner, session.id, "coach", reply, "text");
     return { session: await toSnapshot((await getSession(student.owner, session.id))!), studentMessageId: last.id, coachMessageId, coachError: null };
   } catch {
@@ -187,7 +187,9 @@ export async function speakMessage(student: DriveStudent, sessionId: string, mes
   const message = await getMessage(student.owner, session.id, messageId);
   if (!message || message.role !== "coach") throw new DriveError(404, "That coach message was not found.", "message-not-found");
   await limit("lesson-speech", student.owner, 60, 10 * 60_000, "Please wait a moment before replaying audio.");
-  const { voice, style } = coachVoice();
+  // The student's chosen coach voice (or the academy's), the same one their live calls use.
+  const { speech: voice } = await voicesFor(student.owner);
+  const style = speechStyle;
   try {
     const audio = await synthesize(message.text, voice, style);
     return new Response(audio.body, {

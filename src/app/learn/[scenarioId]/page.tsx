@@ -1,11 +1,11 @@
 import { notFound, redirect } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { learningAccess } from "@/features/learn-ii-drive/server/access";
-import { coachProfile } from "@/features/learn-ii-drive/server/coach-config";
 import { coachEnabled, realtimeEnabled, voiceEnabled } from "@/features/learn-ii-drive/server/config";
 import { academyLinks } from "@/features/learn-ii-drive/server/learnworlds";
 import { openLesson } from "@/features/learn-ii-drive/server/orchestrator";
 import { driveStoreConfigured } from "@/features/learn-ii-drive/server/store";
+import { coachFor } from "@/features/learn-ii-drive/server/voice-coach";
 import { getScenario } from "@/features/learn-ii-drive/scenarios";
 import { AccessProblem } from "@/features/learn-ii-drive/ui/access-problem";
 import { LessonExperience } from "@/features/learn-ii-drive/ui/lesson-experience";
@@ -29,8 +29,9 @@ export default async function LessonPage({ params }: { params: Promise<{ scenari
   }
 
   let initial;
+  let coach;
   try {
-    initial = await openLesson(student, scenario.id);
+    [initial, coach] = await Promise.all([openLesson(student, scenario.id), coachFor(student.owner)]);
   } catch {
     return (
       <StatusScreen icon="refresh" title="We couldn't load your lesson" actions={<Button asChild className="min-h-12"><a href={`/learn/${scenario.id}`}>Try again</a></Button>}>
@@ -43,7 +44,7 @@ export default async function LessonPage({ params }: { params: Promise<{ scenari
   return (
     <LessonExperience
       scenario={scenario}
-      coach={coachProfile()}
+      coach={coach}
       initial={initial}
       coachEnabled={coachEnabled()}
       voiceEnabled={voiceEnabled()}

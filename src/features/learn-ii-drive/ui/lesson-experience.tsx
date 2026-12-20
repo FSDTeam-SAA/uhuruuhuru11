@@ -1,8 +1,8 @@
 "use client";
 
 import Image from "next/image";
-import { ArrowRight, LoaderCircle, LogOut, MessageCircle, RotateCcw, WifiOff } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { ArrowRight, AudioLines, ChevronUp, LoaderCircle, LogOut, RotateCcw, WifiOff } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import {
   lessonRequest, LessonRequestError, postJson, sessionSnapshotSchema, type SessionSnapshot,
@@ -19,6 +19,10 @@ import { ScenarioPlayer } from "./scenario-player";
 import { StatusScreen } from "./status-screen";
 import { DocumentLink } from "../document-link";
 import { useCoachAudio } from "./use-coach-audio";
+import { useSheetViewport } from "./use-sheet-viewport";
+import { cn } from "@/lib/utils";
+
+const desktopQuery = "(min-width: 1024px)";
 
 const staleSession = (failure: LessonRequestError) => failure.code === "session-not-found" || failure.code === "session-restarted";
 
@@ -39,8 +43,9 @@ type Props = {
  * Client view of one lesson session. It renders whatever state the server confirmed and only
  * *requests* transitions; it never decides on its own that a step (or the lesson) is complete.
  */
-export function LessonExperience({ scenario, coach, initial, coachEnabled, voiceEnabled, realtimeEnabled, courseUrl, relaunchUrl }: Props) {
+export function LessonExperience({ scenario, coach: initialCoach, initial, coachEnabled, voiceEnabled, realtimeEnabled, courseUrl, relaunchUrl }: Props) {
   const [session, setSession] = useState(initial);
+  const [coach, setCoach] = useState(initialCoach);
   const [pending, setPending] = useState<Pending>(null);
   const [error, setError] = useState<string | null>(null);
   const [fatal, setFatal] = useState<LessonRequestError | null>(null);
@@ -49,7 +54,16 @@ export function LessonExperience({ scenario, coach, initial, coachEnabled, voice
   const [replayDone, setReplayDone] = useState(false);
   const stage = useRef<HTMLDivElement>(null);
   const coachPanel = useRef<HTMLElement>(null);
-  const previousState = useRef(initial.state);
+  // The coach's explanation and the chat that follows it are one lesson step ("Understand"): a student's first
+  // question must not look like a step change (it would scroll to the top and cut off the spoken reply).
+  const stageKey = session.state === "AI_COACH_CONVERSATION" ? "CONSEQUENCE_EXPLANATION" : session.state;
+  const previousStage = useRef(stageKey);
+  const [onCall, setOnCall] = useState(false);
+  // Phones show the coach as a bottom sheet over the lesson instead of a panel far below it.
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [seenMessages, setSeenMessages] = useState(initial.messages.length);
+  const dock = useRef<HTMLButtonElement>(null);
+  const sheetBox = useSheetViewport(sheetOpen);
   const audio = useCoachAudio(session.id);
   const { stop: stopAudio } = audio;
   const base = `/api/lessons/sessions/${session.id}`;
@@ -105,14 +119,53 @@ export function LessonExperience({ scenario, coach, initial, coachEnabled, voice
 
   // Move focus and scroll to the new step so keyboard and screen-reader users follow the lesson.
   useEffect(() => {
-    if (previousState.current === session.state) return;
-    previousState.current = session.state;
+    if (previousStage.current === stageKey) return;
+    previousStage.current = stageKey;
     stopAudio();
     window.scrollTo({ top: 0, behavior: "smooth" });
     stage.current?.querySelector<HTMLElement>("h1[tabindex='-1'], legend [tabindex='-1']")?.focus({ preventScroll: true });
-  }, [session.state, stopAudio]);
+  }, [stageKey, stopAudio]);
+
+  const messageCount = session.messages.length;
+  const closeSheet = useCallback(() => {
+    setSheetOpen(false);
+    setSeenMessages(messageCount); // anything said while the sheet was open has been seen
+  }, [messageCount]);
+  const sheetWasOpen = useRef(false);
+  // Hand focus back to the bar that opened the sheet once it is on screen again.
+  useEffect(() => {
+    if (!sheetOpen && sheetWasOpen.current) dock.current?.focus({ preventScroll: true });
+    sheetWasOpen.current = sheetOpen;
+  }, [sheetOpen]);
+
+  useEffect(() => {
+    if (!sheetOpen) return;
+    coachPanel.current?.focus({ preventScroll: true });
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") closeSheet(); };
+    // The lesson underneath must not scroll while the sheet is being used.
+    const root = document.documentElement;
+    const previousOverflow = root.style.overflow;
+    root.style.overflow = "hidden";
+    document.addEventListener("keydown", onKey);
+    return () => {
+      root.style.overflow = previousOverflow;
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [sheetOpen, closeSheet]);
+
+  // Growing past the desktop breakpoint (rotation, resizing) shows the panel beside the lesson, so drop the sheet state.
+  useEffect(() => {
+    const query = window.matchMedia(desktopQuery);
+    const onChange = () => { if (query.matches) setSheetOpen(false); };
+    query.addEventListener("change", onChange);
+    return () => query.removeEventListener("change", onChange);
+  }, []);
 
   function talkToCoach() {
+    if (!window.matchMedia(desktopQuery).matches) {
+      setSheetOpen(true);
+      return;
+    }
     coachPanel.current?.scrollIntoView({ behavior: "smooth", block: "start" });
     coachPanel.current?.focus({ preventScroll: true });
   }
@@ -209,8 +262,8 @@ export function LessonExperience({ scenario, coach, initial, coachEnabled, voice
           <ScenarioPlayer media={scenario.saferReplay.media} label="Safer response" tone="safer" autoPlay allowSkip onFinished={() => setReplayDone(true)} />
           <ReplayCompare scenario={scenario} choice={choice} />
           {error && <p role="alert" className="rounded-lg bg-danger/10 px-3 py-2 text-sm text-danger">{error}</p>}
-          <div className="flex justify-end">
-            <Button className="min-h-12 px-6 text-base font-semibold" onClick={() => void sendEvent("REPLAY_FINISHED")} disabled={pending !== null}>
+          <div className="drive-cta flex justify-end">
+            <Button className="min-h-12 flex-1 px-6 text-base font-semibold lg:flex-none" onClick={() => void sendEvent("REPLAY_FINISHED")} disabled={pending !== null}>
               {pending ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : null}
               {replayDone ? "Continue to summary" : "Skip to summary"} <ArrowRight aria-hidden="true" />
             </Button>
@@ -244,20 +297,20 @@ export function LessonExperience({ scenario, coach, initial, coachEnabled, voice
   }
 
   return (
-    <div className="grid grid-cols-1 gap-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="grid grid-cols-1 gap-4 pb-[calc(var(--drive-dock)+1rem)] sm:gap-6 lg:pb-0">
+      <div className="flex items-center justify-between gap-2">
         <div className="min-w-0">
           <p className="text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">Lesson · Attempt {session.attempt}</p>
           <p className="truncate font-display text-lg font-bold">{scenario.title}: <span className="text-gold">{scenario.subtitle}</span></p>
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex shrink-0 items-center gap-1">
           {session.state !== "LESSON_INTRODUCTION" && session.state !== "COMPLETED" && (
-            <Button variant="ghost" size="sm" className="min-h-10" disabled={pending !== null}
+            <Button variant="ghost" size="sm" className="min-h-10 min-w-10" disabled={pending !== null}
               onClick={() => { if (window.confirm("Restart this lesson from the beginning? Your current attempt will be set aside.")) void run("restart", `${base}/restart`).then((next) => { if (next) setWatchedOnce(false); }); }}>
-              <RotateCcw aria-hidden="true" /> Restart
+              <RotateCcw aria-hidden="true" /> <span className="sr-only sm:not-sr-only">Restart</span>
             </Button>
           )}
-          <Button asChild variant="ghost" size="sm" className="min-h-10"><DocumentLink href="/learn"><LogOut aria-hidden="true" /> Exit</DocumentLink></Button>
+          <Button asChild variant="ghost" size="sm" className="min-h-10 min-w-10"><DocumentLink href="/learn" title="Exit — your progress is saved"><LogOut aria-hidden="true" /> <span className="sr-only sm:not-sr-only">Exit</span></DocumentLink></Button>
         </div>
       </div>
       <LessonStepper current={step} completed={session.state === "COMPLETED"} />
@@ -267,16 +320,35 @@ export function LessonExperience({ scenario, coach, initial, coachEnabled, voice
         </p>
       )}
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_23rem] xl:grid-cols-[minmax(0,1fr)_25rem]">
-        <div ref={stage} key={session.state} className="drive-rise min-w-0">{content}</div>
-        <div className="lg:sticky lg:top-20">
+        <div ref={stage} key={stageKey} className="drive-rise min-w-0">{content}</div>
+        <div
+          style={sheetBox ? ({ "--sheet-h": `${sheetBox.height}px`, "--sheet-bottom": `${sheetBox.bottom}px` } as CSSProperties) : undefined}
+          className={cn(
+            "lg:sticky lg:top-20",
+            "max-lg:fixed max-lg:inset-x-0 max-lg:bottom-(--sheet-bottom,0px) max-lg:z-50 max-lg:h-(--sheet-h,88svh) max-lg:transition-[transform,visibility] max-lg:duration-300 motion-reduce:transition-none",
+            sheetOpen ? "max-lg:translate-y-0" : "max-lg:invisible max-lg:translate-y-full",
+          )}>
           <CoachPanel ref={coachPanel} coach={coach} session={session} coachEnabled={coachEnabled} voiceEnabled={voiceEnabled} realtimeEnabled={realtimeEnabled}
-            audio={audio} onSession={setSession} onAuthError={setFatal} />
+            audio={audio} onSession={setSession} onAuthError={setFatal} onCoachChange={setCoach} onCallActive={setOnCall} onClose={closeSheet} />
         </div>
       </div>
-      <button type="button" onClick={talkToCoach}
-        className="fixed bottom-4 right-4 z-30 flex min-h-12 cursor-pointer items-center gap-2 rounded-full bg-gold-metal px-5 font-semibold transition-[filter] hover:brightness-110 lg:hidden">
-        <MessageCircle aria-hidden="true" className="size-5" /> Ask {coach.name}
-      </button>
+      {sheetOpen && <div aria-hidden="true" onClick={closeSheet} className="fixed inset-0 z-[45] bg-black/60 lg:hidden" />}
+      {!sheetOpen && (
+        <div className="fixed inset-x-0 bottom-0 z-30 border-t border-gold/30 bg-background/95 px-3 pt-2 backdrop-blur-md lg:hidden"
+          style={{ paddingBottom: "max(0.5rem, env(safe-area-inset-bottom))" }}>
+          <button ref={dock} type="button" onClick={talkToCoach} aria-haspopup="dialog"
+            className={cn("flex min-h-14 w-full cursor-pointer items-center gap-3 rounded-2xl border px-3 text-left transition-colors",
+              onCall ? "border-emerald/60 bg-emerald/15" : "border-gold/40 bg-surface-2")}>
+            <Image src={coach.photo} unoptimized={coach.custom} alt="" width={36} height={36} className="size-9 shrink-0 rounded-xl object-cover" />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-sm font-semibold">{onCall ? `On a call with ${coach.name}` : `Ask ${coach.name}`}</span>
+              <span className="block truncate text-xs text-muted-foreground">{onCall ? "Tap to open the call" : coachEnabled ? "Talk, type or share a photo" : "Chat is off in this environment"}</span>
+            </span>
+            {!onCall && session.messages.length > seenMessages && <span className="rounded-full bg-gold px-2 py-0.5 text-xs font-bold text-primary-foreground">New</span>}
+            {onCall ? <AudioLines aria-hidden="true" className="size-5 shrink-0 text-emerald" /> : <ChevronUp aria-hidden="true" className="size-5 shrink-0 text-gold" />}
+          </button>
+        </div>
+      )}
     </div>
   );
 }

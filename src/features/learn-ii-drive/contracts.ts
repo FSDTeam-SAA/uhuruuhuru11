@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { coachVoiceSchema } from "./avatar-contracts";
 import { clientEvents, persistedStates } from "./lesson-machine";
 
 export const coachMessageSchema = z.object({
@@ -8,6 +9,27 @@ export const coachMessageSchema = z.object({
   via: z.enum(["voice", "text", "system", "live"]),
   createdAt: z.string(),
 });
+
+/** Saved at the start of a student message that came with a photo; the photo itself is never stored. */
+export const photoMarker = "[Photo] ";
+
+/** The coach a student talks to: the academy's coach, or one the student made (picture, name and voice). */
+export const coachProfileSchema = z.object({
+  name: z.string(),
+  title: z.string(),
+  photo: z.string(),
+  photoAlt: z.string(),
+  /** True until the academy supplies an approved coach photograph (academy coach only). */
+  placeholderPhoto: z.boolean(),
+  /** The student's own coach, rather than the academy's. */
+  custom: z.boolean(),
+  /** The voice the student picked; null means the academy coach's configured voice. */
+  voice: coachVoiceSchema.nullable(),
+});
+export type CoachProfile = z.infer<typeof coachProfileSchema>;
+/** Must be accepted when a student uploads a picture for their coach. */
+export const coachPictureConsentVersion = "coach-picture-v1";
+export const maxCoachNameLength = 40;
 
 export const syncStatusSchema = z.enum(["synced", "pending", "failed", "not_configured"]);
 
@@ -59,6 +81,7 @@ export const liveTurnSchema = z.object({
 export const liveTurnResponseSchema = z.object({ session: sessionSnapshotSchema });
 export const liveLeaseSchema = z.object({ lease: z.uuid() }).strict();
 export const liveContextResponseSchema = z.object({ instructions: z.string() });
+export const livePhotoResponseSchema = z.object({ image: z.string().startsWith("data:image/jpeg;base64,") });
 
 export class LessonRequestError extends Error {
   constructor(public status: number, message: string, public code?: string) {

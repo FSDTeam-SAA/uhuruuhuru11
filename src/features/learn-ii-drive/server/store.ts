@@ -78,6 +78,12 @@ const schema = [
   `CREATE TABLE IF NOT EXISTS lesson_live_calls (
     owner TEXT PRIMARY KEY, session_id TEXT NOT NULL, lease TEXT NOT NULL, call_id TEXT, expires_at BIGINT NOT NULL
   )`,
+  // A student's own voice coach. The picture is a small JPEG (base64 text, identical across drivers),
+  // kept only to show the coach and deleted with it; it is never sent to an AI provider.
+  `CREATE TABLE IF NOT EXISTS drive_voice_coaches (
+    owner TEXT PRIMARY KEY, name TEXT NOT NULL, voice TEXT NOT NULL, photo TEXT NOT NULL,
+    consent_version TEXT NOT NULL, consent_at TEXT NOT NULL, updated_at TEXT NOT NULL
+  )`,
   `CREATE TABLE IF NOT EXISTS drive_live (
     owner TEXT PRIMARY KEY, lease TEXT NOT NULL, provider_id TEXT, expires_at BIGINT NOT NULL
   )`,

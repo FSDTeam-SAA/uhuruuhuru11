@@ -3,22 +3,27 @@ import { z } from "zod";
 import { coachAvailableIn } from "../lesson-machine";
 import { resolveChoice } from "../scenarios";
 import type { DriveStudent } from "./access";
-import { coachProfile } from "./coach-config";
 import { liveInstructions } from "./coach-engine";
 import { aiModels, realtimeEnabled } from "./config";
 import { DriveError } from "./http";
+import { prepareImage } from "./images";
 import { addMessageOnce, applyEvent, getDecision, getSession, listMessages, toSnapshot } from "./lesson-store";
 import { limit, sessionOrThrow } from "./orchestrator";
 import { ProviderError } from "./openai";
 import { createRealtimeCall, realtimeSession } from "./realtime";
 import { query, queryOne } from "./store";
+import { coachFor, voicesFor } from "./voice-coach";
 
 /** A call is cut by the browser at this length; the lease expires with it, so credit use is bounded. */
 export const liveCallSeconds = 300;
 /** Finishing words may arrive just after the timer ends the call. */
 const turnGraceMs = 30_000;
 const hour = 3600_000;
-const maxOutputTokens = 400;
+/**
+ * Caps one spoken reply. Audio counts toward this limit (about 30 tokens per second of speech), so a
+ * low cap cuts the coach off mid-sentence; this allows roughly 40 seconds while still bounding cost.
+ */
+const maxOutputTokens = 1200;
 
 const leaseRow = z.object({ callId: z.string().nullable() });
 
@@ -32,7 +37,7 @@ async function sessionContext(student: DriveStudent, sessionId: string) {
 async function instructionsFor(student: DriveStudent, sessionId: string) {
   const { session, scenario, choice } = await sessionContext(student, sessionId);
   if (!coachAvailableIn(session.state)) throw new DriveError(409, "The coach isn't available at this step.", "invalid-transition");
-  return liveInstructions(scenario, coachProfile().name, session.state, choice, await listMessages(session.id, 40));
+  return liveInstructions(scenario, (await coachFor(student.owner)).name, session.state, choice, await listMessages(session.id, 40));
 }
 
 /** The lease proves the call was started by this student for this session and has not ended. */
@@ -64,7 +69,7 @@ export async function startLiveCall(student: DriveStudent, sessionId: string, of
     await limit("live-call", "all", 120, hour, "Live voice is busy. Please try again shortly or use the microphone button.");
     const { answer, callId } = await createRealtimeCall(offer, realtimeSession({
       model: aiModels.realtime(),
-      voice: aiModels.realtimeVoice(),
+      voice: (await voicesFor(student.owner)).realtime,
       transcribeModel: aiModels.realtimeTranscribe(),
       instructions,
       maxOutputTokens,
@@ -96,6 +101,16 @@ export async function saveLiveTurn(
   const session = await getSession(student.owner, sessionId);
   if (!session) throw new DriveError(404, "This lesson session was not found. Reopen the lesson to continue.", "session-not-found");
   return { session: await toSnapshot(session) };
+}
+
+/**
+ * Checks and cleans a photo the student shares during the call (orientation, size, metadata
+ * removed) and returns it for the browser to hand to the call. Nothing is stored.
+ */
+export async function liveCallPhoto(student: DriveStudent, sessionId: string, lease: string, photo: Blob) {
+  await requireLease(student.owner, sessionId, lease);
+  await limit("lesson-image", student.owner, 15, 10 * 60_000, "You've shared a lot of photos. Please wait a few minutes.");
+  return { image: await prepareImage(photo) };
 }
 
 /** Fresh instructions after the lesson moves on (for example after the student decides mid-call). */

@@ -65,7 +65,7 @@ export function safetyIdentifier(owner: string) {
   return createHmac("sha256", process.env.NEXTAUTH_SECRET ?? "learn-ii-drive").update(owner).digest("hex");
 }
 
-export type ChatContent = string | Array<{ type: "text"; text: string } | { type: "image_url"; image_url: { url: string; detail: "low" } }>;
+export type ChatContent = string | Array<{ type: "text"; text: string } | { type: "image_url"; image_url: { url: string; detail: "low" | "high" | "auto" } }>;
 export type ChatMessage = { role: "system" | "user" | "assistant"; content: ChatContent };
 
 const chatResponse = z.object({

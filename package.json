@@ -47,6 +47,7 @@
     "clsx": "^2.1.1",
     "date-fns": "4.4.0",
     "framer-motion": "14.11.1",
+    "heic-to": "1.6.7",
     "idb-keyval": "6.3.0",
     "jspdf": "4.2.1",
     "livekit-client": "2.26.2",

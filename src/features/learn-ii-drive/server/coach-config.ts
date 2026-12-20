@@ -1,19 +1,13 @@
+import type { CoachProfile } from "../contracts";
 import { envValue } from "./config";
 
-export type CoachProfile = {
-  name: string;
-  title: string;
-  photo: string;
-  photoAlt: string;
-  /** True until the academy supplies an approved coach photograph. */
-  placeholderPhoto: boolean;
-};
+export type { CoachProfile };
 
 const placeholderPhoto = "/coach/coach-placeholder.svg";
 const localPath = /^\/[\w\-/.]+\.(?:png|jpe?g|webp|avif|svg)$/i;
 
 /**
- * The designated coach is configured by the academy, not uploaded by students.
+ * The academy's coach, shown unless a student made their own (see voice-coach.ts).
  * Replace the placeholder name and photo through environment variables once approved.
  */
 export function coachProfile(): CoachProfile {
@@ -26,13 +20,14 @@ export function coachProfile(): CoachProfile {
     photo,
     photoAlt: photo === placeholderPhoto ? "Coach photo placeholder" : `Photo of ${name}, your driving coach`,
     placeholderPhoto: photo === placeholderPhoto,
+    custom: false,
+    voice: null,
   };
 }
 
-/** Text-to-speech voice and delivery style; voice names come from the provider's documented list. */
-export function coachVoice() {
-  return {
-    voice: envValue("OPENAI_TTS_VOICE") ?? "coral",
-    style: "Speak like a calm, warm, encouraging driving instructor. Clear, steady pace. Never sound rushed or judgmental.",
-  };
+export const speechStyle = "Speak like a calm, warm, encouraging driving instructor. Clear, steady pace. Never sound rushed or judgmental.";
+
+/** The academy coach's text-to-speech voice; voice names come from the provider's documented list. */
+export function academySpeechVoice() {
+  return envValue("OPENAI_TTS_VOICE") ?? "coral";
 }

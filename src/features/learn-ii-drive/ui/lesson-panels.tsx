@@ -98,12 +98,12 @@ export function IntroPanel({ scenario, coach, busy, error, onStart, voiceEnabled
       </div>
 
       <section aria-labelledby="coach-howto" className="flex flex-col gap-4 panel-gold p-5 sm:flex-row sm:items-center sm:p-6">
-        <Image src={coach.photo} alt={coach.photoAlt} width={64} height={64} className="size-16 rounded-2xl object-cover ring-2 ring-gold/40" />
+        <Image src={coach.photo} unoptimized={coach.custom} alt={coach.photoAlt} width={64} height={64} className="size-16 rounded-2xl object-cover ring-2 ring-gold/40" />
         <div className="grid gap-1">
           <h2 id="coach-howto" className="text-lg font-bold">Meet {coach.name}, your driving coach</h2>
           <p className="text-sm leading-relaxed text-muted-foreground">
             {coachEnabled
-              ? <>Chat with your coach at any time, in the panel beside the lesson: {voiceEnabled ? <>tap the <Mic aria-label="microphone" className="inline size-3.5" /> button to talk out loud (you&apos;ll be asked for microphone permission the first time), type a message, or share a photo of a road situation.</> : "type a message or share a photo of a road situation."} After you decide, your coach also explains your choice.</>
+              ? <>Chat with your coach at any time, from the bar at the bottom of the screen (or the panel beside the lesson on larger screens): {voiceEnabled ? <>tap the <Mic aria-label="microphone" className="inline size-3.5" /> button to talk out loud (you&apos;ll be asked for microphone permission the first time), type a message, or share a photo of a road situation.</> : "type a message or share a photo of a road situation."} After you decide, your coach also explains your choice.</>
               : "The AI coach isn't connected in this environment. You'll see the approved lesson explanations instead."}
           </p>
         </div>
@@ -123,14 +123,14 @@ export function DecisionPanel({ scenario, busy, error, onDecide, onWatchAgain }:
     event.preventDefault();
     if (choice && !busy) onDecide(choice);
   }
+  // The trigger is already the caption on the picture above this panel, so it is not repeated here.
   const briefing = [
     { label: "What's happening", text: scenario.briefing.happening },
-    { label: "What triggered it", text: scenario.briefing.trigger },
     { label: "How you feel", text: scenario.briefing.feeling },
   ];
   return (
     <div className="grid gap-5">
-      <div className="grid gap-3 sm:grid-cols-3">
+      <div className="grid gap-3 sm:grid-cols-2">
         {briefing.map(({ label, text }) => (
           <div key={label} className="panel p-4">
             <p className="text-xs font-semibold uppercase tracking-wider text-gold">{label}</p>
@@ -165,9 +165,9 @@ export function DecisionPanel({ scenario, busy, error, onDecide, onWatchAgain }:
           })}
         </fieldset>
         {error && <p role="alert" className="rounded-lg bg-danger/10 px-3 py-2 text-sm text-danger">{error}</p>}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <Button type="button" variant="ghost" className="min-h-11" onClick={onWatchAgain} disabled={busy}><RotateCcw aria-hidden="true" /> Watch again</Button>
-          <Button type="submit" className="min-h-12 px-6 text-base font-semibold" disabled={!choice || busy}>
+        <div className="drive-cta flex items-center justify-between gap-2 sm:gap-3">
+          <Button type="button" variant="ghost" className="min-h-12 shrink-0 max-lg:px-3" onClick={onWatchAgain} disabled={busy} title="Watch the situation again"><RotateCcw aria-hidden="true" /> <span className="max-lg:sr-only">Watch again</span></Button>
+          <Button type="submit" className="min-h-12 flex-1 px-6 text-base font-semibold sm:flex-none" disabled={!choice || busy}>
             {busy ? <><LoaderCircle aria-hidden="true" className="animate-spin" /> Saving your decision…</> : error ? <>Retry <ArrowRight aria-hidden="true" /></> : <>Lock in my decision <ArrowRight aria-hidden="true" /></>}
           </Button>
         </div>
@@ -192,7 +192,7 @@ export function ConsequencePanel({ scenario, choice, session, coach, coachEnable
         <div className="flex flex-wrap items-center gap-3"><OutcomeBadge outcome={choice.outcome} /><span className="text-sm text-muted-foreground">You chose: <span className="text-foreground">{choice.label}</span></span></div>
         <h1 tabIndex={-1} className="text-2xl font-bold sm:text-3xl">{consequence.headline}</h1>
         <div className="flex gap-3 rounded-xl bg-background/60 p-4">
-          <Image src={coach.photo} alt="" width={40} height={40} className="size-10 shrink-0 rounded-xl object-cover" />
+          <Image src={coach.photo} unoptimized={coach.custom} alt="" width={40} height={40} className="size-10 shrink-0 rounded-xl object-cover" />
           <div className="grid min-w-0 gap-2">
             <p className="text-xs font-semibold text-gold">{explanation?.source === "ai" ? `${coach.name} explains` : "Lesson explanation"}</p>
             <p className="leading-relaxed">{explanation?.text ?? consequence.summary}</p>
@@ -216,9 +216,10 @@ export function ConsequencePanel({ scenario, choice, session, coach, coachEnable
         <InfoCard title="The safer response" text={consequence.saferResponse} tone="safe" />
       </div>
 
-      <div className="flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between">
-        {coachEnabled ? <Button variant="outline" className="min-h-12" onClick={onTalk}><MessageCircle aria-hidden="true" /> Talk it through with {coach.name}</Button> : <span />}
-        <Button className="min-h-12 px-6 text-base font-semibold" onClick={onContinue} disabled={busy}>
+      <div className="drive-cta flex items-center justify-end gap-3 lg:justify-between">
+        {/* On phones the coach bar at the bottom of the screen already does this. */}
+        {coachEnabled ? <Button variant="outline" className="min-h-12 max-lg:hidden" onClick={onTalk}><MessageCircle aria-hidden="true" /> Talk it through with {coach.name}</Button> : <span />}
+        <Button className="min-h-12 flex-1 px-6 text-base font-semibold lg:flex-none" onClick={onContinue} disabled={busy}>
           Watch the safer response <ArrowRight aria-hidden="true" />
         </Button>
       </div>
@@ -302,9 +303,9 @@ export function SummaryPanel({ scenario, choice, busy, error, onReplay, onFinish
         <p className="mt-2 font-display text-xl font-semibold leading-snug sm:text-2xl">{scenario.takeaway}</p>
       </div>
       {error && <p role="alert" className="rounded-lg bg-danger/10 px-3 py-2 text-sm text-danger">{error}</p>}
-      <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-between">
-        <Button variant="outline" className="min-h-12" onClick={onReplay} disabled={busy}><RotateCcw aria-hidden="true" /> Watch the safer response again</Button>
-        <Button className="min-h-12 px-6 text-base font-semibold" onClick={onFinish} disabled={busy}>
+      <div className="drive-cta flex items-center justify-between gap-2 sm:gap-3">
+        <Button variant="outline" className="min-h-12 shrink-0 max-lg:px-3" onClick={onReplay} disabled={busy} title="Watch the safer response again"><RotateCcw aria-hidden="true" /> <span className="max-lg:sr-only">Watch the safer response again</span></Button>
+        <Button className="min-h-12 flex-1 px-6 text-base font-semibold lg:flex-none" onClick={onFinish} disabled={busy}>
           {busy ? <><LoaderCircle aria-hidden="true" className="animate-spin" /> Saving your progress…</> : <>Finish lesson <CircleCheck aria-hidden="true" /></>}
         </Button>
       </div>

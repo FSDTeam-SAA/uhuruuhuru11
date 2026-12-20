@@ -1,41 +1,24 @@
-import sharp from "sharp";
 import { z } from "zod";
 import { readBody } from "@/features/learn-ii-drive/server/access";
 import { DriveError, driveJson } from "@/features/learn-ii-drive/server/http";
+import { maxImageBytes, prepareImage } from "@/features/learn-ii-drive/server/images";
 import { coachTurn, retryCoachTurn, transcribeTurn } from "@/features/learn-ii-drive/server/orchestrator";
 import { parseJson, sessionRoute, type SessionRouteContext } from "@/features/learn-ii-drive/server/routes";
 
 const maxAudioBytes = 4 * 1024 * 1024;
-const maxImageBytes = 4 * 1024 * 1024;
 const audioTypes: Record<string, string> = {
   "audio/webm": "webm", "audio/ogg": "ogg", "audio/mp4": "mp4", "audio/mpeg": "mp3", "audio/wav": "wav", "audio/x-m4a": "m4a",
 };
-const imageTypes = new Set(["image/jpeg", "image/png", "image/webp"]);
 const textInput = z.union([
   z.object({ text: z.string().trim().min(1).max(800) }).strict(),
   z.object({ retry: z.literal(true) }).strict(),
 ]);
 
-/** Decodes, orients, downsizes and re-encodes the photo; metadata (e.g. GPS) is dropped. */
-async function prepareImage(file: File) {
-  const type = file.type.split(";")[0];
-  if (!imageTypes.has(type) || file.size < 100 || file.size > maxImageBytes) {
-    throw new DriveError(400, "Share a JPEG, PNG or WebP photo up to 4 MB.", "invalid-image");
-  }
-  try {
-    const jpeg = await sharp(Buffer.from(await file.arrayBuffer()), { limitInputPixels: 36_000_000, failOn: "warning" })
-      .autoOrient().resize({ width: 1024, height: 1024, fit: "inside", withoutEnlargement: true })
-      .flatten({ background: "#ffffff" }).jpeg({ quality: 80 }).toBuffer();
-    return `data:image/jpeg;base64,${jpeg.toString("base64")}`;
-  } catch {
-    throw new DriveError(400, "That photo couldn't be read. Try a different image.", "invalid-image");
-  }
-}
-
 /**
  * One coach turn. JSON carries a typed message (or a retry). Multipart can carry any mix of
- * `text`, a recorded `audio` message (transcribed, then discarded) and a shared `image`
- * (used for this reply only). Neither raw audio nor images are stored.
+ * `text`, a recorded `audio` message (transcribed, then discarded) and an `image` (used for this
+ * reply only). `imageContext=earlier` marks a photo the student already shared and is still asking
+ * about; the browser keeps it, so follow-up questions can refer to it. Neither audio nor images are stored.
  */
 export function POST(request: Request, context: SessionRouteContext) {
   return sessionRoute(request, context, async (student, sessionId) => {
@@ -64,8 +47,9 @@ export function POST(request: Request, context: SessionRouteContext) {
         via = "voice";
       }
       const image = photo instanceof File ? await prepareImage(photo) : undefined;
-      if (!text && !image) throw new DriveError(400, "Type a message, record your voice, or share a photo.", "invalid-request");
-      return driveJson(await coachTurn(student, sessionId, text, via, image));
+      const earlier = form.get("imageContext") === "earlier";
+      if (!text && (!image || earlier)) throw new DriveError(400, "Type a message, record your voice, or share a photo.", "invalid-request");
+      return driveJson(await coachTurn(student, sessionId, text, via, image ? { url: image, earlier } : undefined));
     }
     const input = await parseJson(request, textInput);
     if ("retry" in input) return driveJson(await retryCoachTurn(student, sessionId));

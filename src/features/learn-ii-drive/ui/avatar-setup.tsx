@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { coachConsentVersion, coachVoiceSchema } from "../avatar-contracts";
-import { preparePhoto } from "./prepare-photo";
+import { PhotoError, preparePhoto } from "./prepare-photo";
 
 export function AvatarSetup({ onCreate }: { onCreate: (form: FormData) => Promise<void> }) {
   const [photo, setPhoto] = useState<{ blob: Blob; url: string }>();
@@ -26,9 +26,9 @@ export function AvatarSetup({ onCreate }: { onCreate: (form: FormData) => Promis
     try {
       const blob = await preparePhoto(file);
       setPhoto({ blob, url: URL.createObjectURL(blob) });
-    } catch {
+    } catch (failure) {
       setPhoto(undefined);
-      setError("This photo could not be opened. Choose another one.");
+      setError(failure instanceof PhotoError ? failure.message : "This photo could not be opened. Choose another one.");
     }
   }
 
@@ -60,7 +60,7 @@ export function AvatarSetup({ onCreate }: { onCreate: (form: FormData) => Promis
         <label className="inline-flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-lg border border-input px-4 text-sm font-semibold focus-within:outline-2 focus-within:outline-ring">
           <ImagePlus aria-hidden="true" className="size-4" />
           {photo ? "Change photo" : "Choose a photo"}
-          <input type="file" accept="image/jpeg,image/png" onChange={selectPhoto} disabled={busy} className="sr-only" />
+          <input type="file" accept="image/*" onChange={selectPhoto} disabled={busy} className="sr-only" />
         </label>
         <p className="text-sm text-muted-foreground">One person, facing the camera. The photo is cropped to fit the video frame.</p>
       </div>
