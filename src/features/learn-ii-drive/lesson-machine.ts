@@ -10,6 +10,8 @@ export const persistedStates = [
   "CONSEQUENCE_EXPLANATION",
   "AI_COACH_CONVERSATION",
   "SAFER_REPLAY_PLAYING",
+  /** The student chooses again after the replay; the choices are scored by configuration, never by the AI. */
+  "PRACTICE_CHECK",
   "LEARNING_SUMMARY",
   "COMPLETED",
 ] as const;
@@ -44,6 +46,7 @@ export const clientEvents = [
   "WATCH_AGAIN",
   "CONTINUE_TO_REPLAY",
   "REPLAY_FINISHED",
+  "PRACTICE_FINISHED",
   "REPLAY_AGAIN",
 ] as const;
 export type ClientEvent = (typeof clientEvents)[number];
@@ -65,11 +68,14 @@ const transitions: Record<LessonEvent, Partial<Record<PersistedState, PersistedS
     CONSEQUENCE_EXPLANATION: "AI_COACH_CONVERSATION",
     AI_COACH_CONVERSATION: "AI_COACH_CONVERSATION",
     SAFER_REPLAY_PLAYING: "SAFER_REPLAY_PLAYING",
+    PRACTICE_CHECK: "PRACTICE_CHECK",
     LEARNING_SUMMARY: "LEARNING_SUMMARY",
     COMPLETED: "COMPLETED",
   },
   CONTINUE_TO_REPLAY: { CONSEQUENCE_EXPLANATION: "SAFER_REPLAY_PLAYING", AI_COACH_CONVERSATION: "SAFER_REPLAY_PLAYING" },
-  REPLAY_FINISHED: { SAFER_REPLAY_PLAYING: "LEARNING_SUMMARY" },
+  REPLAY_FINISHED: { SAFER_REPLAY_PLAYING: "PRACTICE_CHECK" },
+  // The server also requires at least one recorded practice attempt before allowing this.
+  PRACTICE_FINISHED: { PRACTICE_CHECK: "LEARNING_SUMMARY" },
   REPLAY_AGAIN: { LEARNING_SUMMARY: "SAFER_REPLAY_PLAYING" },
   COMPLETE: { LEARNING_SUMMARY: "COMPLETED" },
 };
@@ -107,6 +113,7 @@ export function methodologyStep(state: PersistedState) {
     case "AI_COACH_CONVERSATION":
       return 2;
     case "SAFER_REPLAY_PLAYING":
+    case "PRACTICE_CHECK":
       return 3;
     case "LEARNING_SUMMARY":
     case "COMPLETED":

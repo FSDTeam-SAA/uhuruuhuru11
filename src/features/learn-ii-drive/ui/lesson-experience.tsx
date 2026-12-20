@@ -12,8 +12,9 @@ import { resolveChoice, type ScenarioDefinition } from "../scenarios";
 import type { CoachProfile } from "../server/coach-config";
 import { CoachPanel } from "./coach-panel";
 import {
-  CompletionPanel, ConsequencePanel, DecisionPanel, Eyebrow, IntroPanel, ReplayCompare, SummaryPanel,
+  CompletionPanel, ConsequencePanel, DecisionPanel, Eyebrow, IntroPanel, PracticePanel, ReplayCompare, SummaryPanel,
 } from "./lesson-panels";
+import { buildRecap } from "../recap";
 import { LessonStepper } from "./lesson-stepper";
 import { ScenarioPlayer } from "./scenario-player";
 import { StatusScreen } from "./status-screen";
@@ -26,7 +27,7 @@ const desktopQuery = "(min-width: 1024px)";
 
 const staleSession = (failure: LessonRequestError) => failure.code === "session-not-found" || failure.code === "session-restarted";
 
-type Pending = "event" | "decide" | "explanation" | "complete" | "restart" | null;
+type Pending = "event" | "decide" | "practice" | "explanation" | "complete" | "restart" | null;
 
 type Props = {
   scenario: ScenarioDefinition;
@@ -265,22 +266,30 @@ export function LessonExperience({ scenario, coach: initialCoach, initial, coach
           <div className="drive-cta flex justify-end">
             <Button className="min-h-12 flex-1 px-6 text-base font-semibold lg:flex-none" onClick={() => void sendEvent("REPLAY_FINISHED")} disabled={pending !== null}>
               {pending ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : null}
-              {replayDone ? "Continue to summary" : "Skip to summary"} <ArrowRight aria-hidden="true" />
+              {replayDone ? "Your turn to practice" : "Skip to practice"} <ArrowRight aria-hidden="true" />
             </Button>
           </div>
         </div>
       );
       break;
+    case "PRACTICE_CHECK":
+      content = (
+        <PracticePanel scenario={scenario} session={session} busy={pending !== null} error={error}
+          onTry={async (choiceId) => (await run("practice", `${base}/practice`, { choiceId })) !== null}
+          onContinue={() => void sendEvent("PRACTICE_FINISHED")} />
+      );
+      break;
     case "LEARNING_SUMMARY":
       content = choice && (
-        <SummaryPanel scenario={scenario} choice={choice} busy={pending !== null} error={error}
+        <SummaryPanel scenario={scenario} choice={choice} recap={buildRecap(scenario, session)} busy={pending !== null} error={error}
           onReplay={() => { setReplayDone(false); void sendEvent("REPLAY_AGAIN"); }}
           onFinish={() => void run("complete", `${base}/complete`)} />
       );
       break;
     case "COMPLETED":
       content = (
-        <CompletionPanel scenario={scenario} session={session} courseUrl={courseUrl} busy={pending !== null}
+        <CompletionPanel scenario={scenario} session={session} coachName={coach.name} coachEnabled={coachEnabled} courseUrl={courseUrl} busy={pending !== null}
+          onTalk={talkToCoach}
           onRetrySync={() => void run("complete", `${base}/complete`)}
           onRestart={() => void run("restart", `${base}/restart`).then((next) => { if (next) { setWatchedOnce(false); setReplayDone(false); } })} />
       );

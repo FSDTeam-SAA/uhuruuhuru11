@@ -10,7 +10,7 @@ import { coachInstructions } from "@/features/learn-ii-drive/server/coach-engine
 import { createLaunchToken, verifyLaunchToken } from "@/features/learn-ii-drive/server/launch";
 import { applyEvent, consumeLaunchNonce, getSession } from "@/features/learn-ii-drive/server/lesson-store";
 import {
-  coachTurn, completeLesson, decide, openLesson, readLesson, restartLesson, sendEvent,
+  coachTurn, completeLesson, decide, openLesson, practice, readLesson, restartLesson, sendEvent,
 } from "@/features/learn-ii-drive/server/orchestrator";
 import { useTestDatabase } from "@/features/learn-ii-drive/server/store";
 
@@ -64,7 +64,8 @@ describe("state machine", () => {
     expect(nextState("AWAITING_STUDENT_DECISION", "DECIDE")).toBe("CONSEQUENCE_EXPLANATION");
     expect(nextState("CONSEQUENCE_EXPLANATION", "COACH_MESSAGE")).toBe("AI_COACH_CONVERSATION");
     expect(nextState("AI_COACH_CONVERSATION", "CONTINUE_TO_REPLAY")).toBe("SAFER_REPLAY_PLAYING");
-    expect(nextState("SAFER_REPLAY_PLAYING", "REPLAY_FINISHED")).toBe("LEARNING_SUMMARY");
+    expect(nextState("SAFER_REPLAY_PLAYING", "REPLAY_FINISHED")).toBe("PRACTICE_CHECK");
+    expect(nextState("PRACTICE_CHECK", "PRACTICE_FINISHED")).toBe("LEARNING_SUMMARY");
     expect(nextState("LEARNING_SUMMARY", "COMPLETE")).toBe("COMPLETED");
     expect(nextState("LESSON_INTRODUCTION", "COMPLETE")).toBeNull();
     expect(nextState("SCENARIO_PLAYING", "DECIDE")).toBeNull();
@@ -100,7 +101,11 @@ describe("session orchestration", () => {
     await expect(decide(learner, opened.id, "give-space")).rejects.toMatchObject({ status: 409, code: "decision-conflict" });
 
     await sendEvent(learner, opened.id, "CONTINUE_TO_REPLAY");
-    expect((await sendEvent(learner, opened.id, "REPLAY_FINISHED")).state).toBe("LEARNING_SUMMARY");
+    expect((await sendEvent(learner, opened.id, "REPLAY_FINISHED")).state).toBe("PRACTICE_CHECK");
+    await expect(sendEvent(learner, opened.id, "PRACTICE_FINISHED")).rejects.toMatchObject({ status: 409, code: "practice-required" });
+    const tried = await practice(learner, opened.id, "give-space");
+    expect(tried.practice).toMatchObject([{ choiceId: "give-space", outcome: "safer" }]);
+    expect((await sendEvent(learner, opened.id, "PRACTICE_FINISHED")).state).toBe("LEARNING_SUMMARY");
     const completed = await completeLesson(learner, opened.id);
     expect(completed.state).toBe("COMPLETED");
     expect(completed.completion?.sync).toBe("not_configured");

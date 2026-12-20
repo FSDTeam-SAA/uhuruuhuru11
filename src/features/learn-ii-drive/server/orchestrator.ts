@@ -10,7 +10,7 @@ import { syncCompletion } from "./learnworlds";
 import { coachFor, voicesFor } from "./voice-coach";
 import {
   abandonSession, addMessage, applyEvent, completeSession, getDecision, getMessage, getSession,
-  latestSession, listMessages, openSession, recordDecision, recordSync, saveExplanation, toSnapshot, type SessionRow,
+  latestSession, listMessages, listPractice, openSession, recordDecision, recordPractice, recordSync, saveExplanation, toSnapshot, type SessionRow,
 } from "./lesson-store";
 import { ProviderError, synthesize, transcribe } from "./openai";
 import { allowAction, rememberStudent } from "./store";
@@ -63,6 +63,9 @@ export async function restartLesson(student: DriveStudent, sessionId: string) {
 export async function sendEvent(student: DriveStudent, sessionId: string, event: ClientEvent) {
   const { session } = await sessionOrThrow(student, sessionId);
   await limit("lesson-event", student.owner, 60, 60_000, "Slow down a little and try again.");
+  if (event === "PRACTICE_FINISHED" && session.state === "PRACTICE_CHECK" && (await listPractice(session.id)).length === 0) {
+    throw new DriveError(409, "Try the practice question first, then continue.", "practice-required");
+  }
   const updated = await applyEvent(student.owner, session.id, event);
   // A repeated event (double click, retry after a timeout) returns the current state instead of failing.
   if (!updated) return await toSnapshot((await getSession(student.owner, session.id))!);
@@ -96,6 +99,19 @@ export async function decide(student: DriveStudent, sessionId: string, choiceId:
   if (result.kind === "conflict") throw new DriveError(409, "A different decision was already saved for this attempt.", "decision-conflict");
   if (result.kind === "invalid-state") throw new DriveError(409, "This lesson isn't ready for a decision. Reload to continue.", "invalid-transition");
   if (!result.decision.explanation) await generateExplanation(student, result.session, scenario);
+  return await toSnapshot((await getSession(student.owner, session.id))!);
+}
+
+/** One try at the practice question. The outcome is fixed by the scenario, so no AI is involved. */
+export async function practice(student: DriveStudent, sessionId: string, choiceId: string) {
+  const { session, scenario } = await sessionOrThrow(student, sessionId);
+  const choice = resolveChoice(scenario, choiceId);
+  if (!choice) throw new DriveError(400, "Select one of the listed responses.", "invalid-choice");
+  if (session.state !== "PRACTICE_CHECK") throw new DriveError(409, "Practice isn't open at this step. Reload to continue.", "invalid-transition");
+  await limit("lesson-practice", student.owner, 30, 60_000, "Wait a moment before trying again.");
+  if (!(await recordPractice(student.owner, session.id, choice))) {
+    throw new DriveError(409, "You've used all the practice tries for this attempt. Continue to the summary.", "practice-limit");
+  }
   return await toSnapshot((await getSession(student.owner, session.id))!);
 }
 

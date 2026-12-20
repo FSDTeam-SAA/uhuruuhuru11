@@ -19,6 +19,8 @@ function stageNote(state: PersistedState) {
       return "The student has watched the situation but has NOT chosen yet. Help them think it through, but do not tell them which option to pick.";
     case "SAFER_REPLAY_PLAYING":
       return "The student is watching the safer-response replay.";
+    case "PRACTICE_CHECK":
+      return "The student is practicing: choosing again after seeing the safer replay. Help them reason about it, but do not simply name the option to pick before they have chosen. Once they have answered you may discuss every option freely.";
     case "LEARNING_SUMMARY":
     case "COMPLETED":
       return "The student is reviewing the lesson summary.";

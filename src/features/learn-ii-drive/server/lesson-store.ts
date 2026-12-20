@@ -129,6 +129,31 @@ export async function recordDecision(owner: string, sessionId: string, choice: S
   return decision.choiceId === choice.id ? { kind: "already-recorded", session, decision } : { kind: "conflict" };
 }
 
+/** Most tries one attempt may record, so a stuck client cannot grow the table without bound. */
+export const maxPracticeTries = 12;
+
+const practiceRow = z.object({ choiceId: z.string(), outcome: z.enum(["safer", "risky"]), at: z.string() });
+
+export async function listPractice(sessionId: string) {
+  return z.array(practiceRow).parse(await query(`
+    SELECT choice_id, outcome, created_at AS at FROM lesson_practice WHERE session_id = $1 ORDER BY seq ASC
+  `, [sessionId]));
+}
+
+/**
+ * Records one practice try, only while the attempt is in the practice step and under the cap.
+ * The checks live in the insert itself so a stale tab or a retry cannot write outside the step.
+ */
+export async function recordPractice(owner: string, sessionId: string, choice: ScenarioChoice) {
+  return Boolean(await queryOne(`
+    INSERT INTO lesson_practice (session_id, owner, choice_id, outcome, created_at)
+    SELECT id, $2::text, $3::text, $4::text, $5::text FROM lesson_sessions
+    WHERE id = $1 AND owner = $2 AND state = 'PRACTICE_CHECK' AND ${liveSession}
+      AND (SELECT COUNT(*) FROM lesson_practice WHERE session_id = $1) < $6
+    RETURNING seq
+  `, [sessionId, owner, choice.id, choice.outcome, now(), maxPracticeTries]));
+}
+
 export async function saveExplanation(owner: string, sessionId: string, text: string, source: "ai" | "lesson") {
   await query(`
     UPDATE lesson_decisions SET explanation = $1, explanation_source = $2 WHERE session_id = $3 AND owner = $4
@@ -196,7 +221,7 @@ export async function recordSync(owner: string, sessionId: string, status: SyncS
 }
 
 export async function toSnapshot(session: SessionRow): Promise<SessionSnapshot> {
-  const [decision, messages] = await Promise.all([getDecision(session.id), listMessages(session.id)]);
+  const [decision, messages, practice] = await Promise.all([getDecision(session.id), listMessages(session.id), listPractice(session.id)]);
   return {
     id: session.id,
     scenarioId: session.scenarioId,
@@ -205,6 +230,7 @@ export async function toSnapshot(session: SessionRow): Promise<SessionSnapshot> 
     decision: decision ? { choiceId: decision.choiceId, outcome: decision.outcome, decidedAt: decision.decidedAt } : null,
     explanation: decision?.explanation && decision.explanationSource
       ? { text: decision.explanation, source: decision.explanationSource } : null,
+    practice,
     messages,
     completion: session.completedAt ? { completedAt: session.completedAt, sync: session.syncStatus ?? "pending" } : null,
   };

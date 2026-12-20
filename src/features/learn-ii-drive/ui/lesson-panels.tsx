@@ -9,7 +9,8 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { SessionSnapshot } from "../contracts";
-import type { ScenarioChoice, ScenarioDefinition } from "../scenarios";
+import { buildRecap, practiceSummary, reflectionText, type Recap } from "../recap";
+import { resolveChoice, saferChoice, type ScenarioChoice, type ScenarioDefinition } from "../scenarios";
 import type { CoachProfile } from "../server/coach-config";
 
 export function Eyebrow({ children, tone = "gold" }: { children: ReactNode; tone?: "gold" | "emerald" }) {
@@ -40,7 +41,7 @@ const steps = [
   { icon: Brain, title: "Understand it", text: "Notice what's happening and how it feels." },
   { icon: Target, title: "Make a decision", text: "Choose what you would really do." },
   { icon: Flame, title: "Learn the consequences", text: "See where your choice could lead." },
-  { icon: ShieldCheck, title: "Practice the safer response", text: "Talk with your coach and watch the safer replay." },
+  { icon: ShieldCheck, title: "Practice the safer response", text: "Watch the safer replay, then try the decision again." },
 ];
 
 export function IntroPanel({ scenario, coach, busy, error, onStart, voiceEnabled, coachEnabled }: {
@@ -114,6 +115,26 @@ export function IntroPanel({ scenario, coach, busy, error, onStart, voiceEnabled
 
 /* ───────────────────────────── Decision ───────────────────────────── */
 
+function ChoiceOption({ option, letter, name, selected, onSelect }: {
+  option: ScenarioChoice; letter: string; name: string; selected: boolean; onSelect: () => void;
+}) {
+  return (
+    <label className={cn(
+      "flex min-h-16 cursor-pointer items-start gap-4 rounded-xl border p-4 transition-colors focus-within:outline-2 focus-within:outline-ring",
+      selected ? "border-gold bg-gold/10" : "border-border bg-background hover:border-gold/50 hover:bg-surface-2",
+    )}>
+      <input type="radio" name={name} value={option.id} checked={selected} onChange={onSelect} className="sr-only" />
+      <span aria-hidden="true" className={cn("grid size-8 shrink-0 place-items-center rounded-lg text-sm font-bold transition-colors", selected ? "bg-gold text-primary-foreground" : "bg-surface-2 text-muted-foreground")}>
+        {letter}
+      </span>
+      <span className="grid gap-0.5">
+        <span className="font-semibold leading-snug">{option.label}</span>
+        <span className="text-sm text-muted-foreground">{option.detail}</span>
+      </span>
+    </label>
+  );
+}
+
 export function DecisionPanel({ scenario, busy, error, onDecide, onWatchAgain }: {
   scenario: ScenarioDefinition; busy: boolean; error: string | null;
   onDecide: (choiceId: string) => void; onWatchAgain: () => void;
@@ -145,24 +166,9 @@ export function DecisionPanel({ scenario, busy, error, onDecide, onWatchAgain }:
             <span tabIndex={-1} className="mt-1 block font-display text-2xl font-bold sm:text-3xl">{scenario.checkpoint.prompt}</span>
             <span className="mt-1 block text-sm text-muted-foreground">{scenario.checkpoint.helper}</span>
           </legend>
-          {scenario.choices.map((option, index) => {
-            const selected = choice === option.id;
-            return (
-              <label key={option.id} className={cn(
-                "flex min-h-16 cursor-pointer items-start gap-4 rounded-xl border p-4 transition-colors focus-within:outline-2 focus-within:outline-ring",
-                selected ? "border-gold bg-gold/10" : "border-border bg-background hover:border-gold/50 hover:bg-surface-2",
-              )}>
-                <input type="radio" name="decision" value={option.id} checked={selected} onChange={() => setChoice(option.id)} className="sr-only" />
-                <span aria-hidden="true" className={cn("grid size-8 shrink-0 place-items-center rounded-lg text-sm font-bold transition-colors", selected ? "bg-gold text-primary-foreground" : "bg-surface-2 text-muted-foreground")}>
-                  {String.fromCharCode(65 + index)}
-                </span>
-                <span className="grid gap-0.5">
-                  <span className="font-semibold leading-snug">{option.label}</span>
-                  <span className="text-sm text-muted-foreground">{option.detail}</span>
-                </span>
-              </label>
-            );
-          })}
+          {scenario.choices.map((option, index) => (
+            <ChoiceOption key={option.id} option={option} letter={String.fromCharCode(65 + index)} name="decision" selected={choice === option.id} onSelect={() => setChoice(option.id)} />
+          ))}
         </fieldset>
         {error && <p role="alert" className="rounded-lg bg-danger/10 px-3 py-2 text-sm text-danger">{error}</p>}
         <div className="drive-cta flex items-center justify-between gap-2 sm:gap-3">
@@ -271,17 +277,112 @@ export function ReplayCompare({ scenario, choice }: { scenario: ScenarioDefiniti
   );
 }
 
+/* ───────────────────────────── Practice ───────────────────────────── */
+
+/**
+ * "Your turn": the student chooses again after the replay. Feedback is the scenario's own approved
+ * wording for the chosen response; no AI is involved and nothing is scored against the student.
+ */
+export function PracticePanel({ scenario, session, busy, error, onTry, onContinue }: {
+  scenario: ScenarioDefinition; session: SessionSnapshot; busy: boolean; error: string | null;
+  onTry: (choiceId: string) => Promise<boolean>; onContinue: () => void;
+}) {
+  const [choice, setChoice] = useState<string>();
+  const [reviewing, setReviewing] = useState(false);
+  const tries = session.practice.length;
+  const last = tries > 0 ? resolveChoice(scenario, session.practice[tries - 1].choiceId) : null;
+  // Rotating the order (also away from the order the decision step used) keeps the student reading the
+  // options instead of remembering a letter.
+  const offset = (tries + 1) % scenario.choices.length;
+  const options = [...scenario.choices.slice(offset), ...scenario.choices.slice(0, offset)];
+  const safer = saferChoice(scenario);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!choice || busy) return;
+    if (await onTry(choice)) setReviewing(true);
+  }
+  function tryAgain() {
+    setChoice(undefined);
+    setReviewing(false);
+  }
+
+  if (reviewing && last) {
+    const good = last.outcome === "safer";
+    return (
+      <div className="grid gap-5">
+        <div className="grid gap-1">
+          <Eyebrow tone="emerald">Practice it</Eyebrow>
+          <h1 tabIndex={-1} className="text-2xl font-bold sm:text-3xl">{good ? "That's the safer response." : "Not quite — here's what could happen."}</h1>
+        </div>
+        <div className={cn("grid gap-3 p-5 sm:p-6", good ? "panel-green" : "panel-danger")} role="status">
+          <div className="flex flex-wrap items-center gap-3"><OutcomeBadge outcome={last.outcome} /><span className="text-sm text-muted-foreground">You chose: <span className="text-foreground">{last.label}</span></span></div>
+          <p className="font-display text-xl font-semibold leading-snug">{last.consequence.headline}</p>
+          <p className="leading-relaxed text-muted-foreground">{last.consequence.summary}</p>
+          {!good && (
+            <div className="rounded-xl bg-background/60 p-4">
+              <p className="text-xs font-semibold uppercase tracking-wider text-emerald">The safer response</p>
+              <p className="mt-1 font-semibold">{safer.label}</p>
+              <p className="mt-1 text-sm leading-relaxed text-muted-foreground">{safer.consequence.saferResponse}</p>
+            </div>
+          )}
+        </div>
+        {error && <p role="alert" className="rounded-lg bg-danger/10 px-3 py-2 text-sm text-danger">{error}</p>}
+        <div className="drive-cta flex items-center justify-end gap-2 sm:gap-3">
+          {good ? (
+            <>
+              <Button variant="ghost" className="min-h-12 shrink-0" onClick={tryAgain} disabled={busy}><RotateCcw aria-hidden="true" /> Try again</Button>
+              <Button className="min-h-12 flex-1 px-6 text-base font-semibold sm:flex-none" onClick={onContinue} disabled={busy}>
+                {busy ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : null} Continue to summary <ArrowRight aria-hidden="true" />
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button variant="outline" className="min-h-12 shrink-0" onClick={onContinue} disabled={busy}>Continue anyway</Button>
+              <Button className="min-h-12 flex-1 px-6 text-base font-semibold sm:flex-none" onClick={tryAgain} disabled={busy}><RotateCcw aria-hidden="true" /> Try again</Button>
+            </>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <form onSubmit={submit} aria-busy={busy} className="grid gap-5">
+      <div className="grid gap-1">
+        <Eyebrow tone="emerald">Practice it</Eyebrow>
+        <h1 tabIndex={-1} className="text-2xl font-bold sm:text-3xl">Your turn</h1>
+        <p className="text-muted-foreground">Same situation: {scenario.briefing.trigger} Now that you&apos;ve seen the safer response, what would you do?</p>
+      </div>
+      <fieldset disabled={busy} className="grid gap-3">
+        <legend className="sr-only">{scenario.checkpoint.prompt}</legend>
+        {options.map((option, index) => (
+          <ChoiceOption key={option.id} option={option} letter={String.fromCharCode(65 + index)} name="practice" selected={choice === option.id} onSelect={() => setChoice(option.id)} />
+        ))}
+      </fieldset>
+      {error && <p role="alert" className="rounded-lg bg-danger/10 px-3 py-2 text-sm text-danger">{error}</p>}
+      <div className="drive-cta flex items-center justify-between gap-2 sm:gap-3">
+        {tries > 0 ? <Button type="button" variant="ghost" className="min-h-12 shrink-0" onClick={onContinue} disabled={busy}>Skip to summary</Button> : <span />}
+        <Button type="submit" className="min-h-12 flex-1 px-6 text-base font-semibold sm:flex-none" disabled={!choice || busy}>
+          {busy ? <><LoaderCircle aria-hidden="true" className="animate-spin" /> Checking…</> : <>Check my answer <ArrowRight aria-hidden="true" /></>}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
 /* ───────────────────────────── Summary ───────────────────────────── */
 
-export function SummaryPanel({ scenario, choice, busy, error, onReplay, onFinish }: {
-  scenario: ScenarioDefinition; choice: ScenarioChoice; busy: boolean; error: string | null;
+export function SummaryPanel({ scenario, choice, recap, busy, error, onReplay, onFinish }: {
+  scenario: ScenarioDefinition; choice: ScenarioChoice; recap: Recap | null; busy: boolean; error: string | null;
   onReplay: () => void; onFinish: () => void;
 }) {
-  const safer = scenario.choices.find((option) => option.outcome === "safer")!;
+  const safer = saferChoice(scenario);
   const rows = [
     { label: "The situation", body: <>{scenario.briefing.happening} {scenario.briefing.trigger}</> },
-    { label: "Your decision", body: <span className="flex flex-wrap items-center gap-2">{choice.label} <OutcomeBadge outcome={choice.outcome} /></span> },
+    { label: "Your first decision", body: <span className="flex flex-wrap items-center gap-2">{choice.label} <OutcomeBadge outcome={choice.outcome} /></span> },
     { label: "The learning outcome", body: choice.consequence.headline },
+    ...(recap ? [{ label: "Your practice", body: practiceSummary(recap) }] : []),
     { label: "The safer alternative", body: safer.label },
   ];
   return (
@@ -298,6 +399,20 @@ export function SummaryPanel({ scenario, choice, busy, error, onReplay, onFinish
           </div>
         ))}
       </dl>
+      {recap && (
+        <div className="panel p-5 sm:p-6">
+          <p className="eyebrow">What this shows</p>
+          <p className="mt-2 leading-relaxed">{reflectionText[recap.reflection]}</p>
+        </div>
+      )}
+      <section aria-labelledby="remember" className="panel p-5 sm:p-6">
+        <h2 id="remember" className="text-lg font-bold">Remember in real traffic</h2>
+        <ul className="mt-3 grid gap-2 sm:grid-cols-2">
+          {scenario.saferReplay.behaviors.map((behavior) => (
+            <li key={behavior} className="flex items-center gap-2 text-sm"><CircleCheck aria-hidden="true" className="size-4 shrink-0 text-emerald" />{behavior}</li>
+          ))}
+        </ul>
+      </section>
       <div className="panel-gold p-5 sm:p-6">
         <p className="eyebrow flex items-center gap-2"><Sparkles aria-hidden="true" className="size-4" /> Key takeaway</p>
         <p className="mt-2 font-display text-xl font-semibold leading-snug sm:text-2xl">{scenario.takeaway}</p>
@@ -322,12 +437,22 @@ const syncCopy = {
   failed: { tone: "text-warning", text: "Your completion is saved, but we couldn't update your course yet." },
 } as const;
 
-export function CompletionPanel({ scenario, session, courseUrl, busy, onRetrySync, onRestart }: {
-  scenario: ScenarioDefinition; session: SessionSnapshot; courseUrl: string | null; busy: boolean;
-  onRetrySync: () => void; onRestart: () => void;
+function RecapTile({ label, value, tone }: { label: string; value: string; tone?: "safer" | "risky" }) {
+  return (
+    <div className="rounded-xl bg-background/50 p-3 sm:p-4">
+      <dt className="text-[0.65rem] font-semibold uppercase tracking-wider text-muted-foreground sm:text-xs">{label}</dt>
+      <dd className={cn("mt-1 text-sm font-semibold sm:text-base", tone === "safer" && "text-emerald", tone === "risky" && "text-danger")}>{value}</dd>
+    </div>
+  );
+}
+
+export function CompletionPanel({ scenario, session, coachName, coachEnabled, courseUrl, busy, onRetrySync, onRestart, onTalk }: {
+  scenario: ScenarioDefinition; session: SessionSnapshot; coachName: string; coachEnabled: boolean; courseUrl: string | null; busy: boolean;
+  onRetrySync: () => void; onRestart: () => void; onTalk: () => void;
 }) {
   const completion = session.completion!;
   const sync = syncCopy[completion.sync];
+  const recap = buildRecap(scenario, session);
   return (
     <div className="grid justify-items-center gap-6 panel-green px-5 py-10 text-center sm:px-10">
       <span className="grid size-20 place-items-center rounded-full bg-emerald/15 ring-1 ring-emerald/40">
@@ -341,6 +466,16 @@ export function CompletionPanel({ scenario, session, courseUrl, busy, onRetrySyn
         </p>
       </div>
       <p className="max-w-xl font-display text-lg leading-snug">&ldquo;{scenario.takeaway}&rdquo;</p>
+      {recap && (
+        <section aria-label="Your lesson at a glance" className="grid w-full max-w-2xl gap-3 text-left">
+          <dl className="grid grid-cols-3 gap-2 sm:gap-3">
+            <RecapTile label="Your first instinct" value={recap.first.outcome === "safer" ? "Safer choice" : "Risky choice"} tone={recap.first.outcome} />
+            <RecapTile label="Practice" value={practiceSummary(recap)} tone={recap.saferOnTry ? "safer" : undefined} />
+            <RecapTile label="Coach questions" value={recap.coachQuestions === 0 ? "None asked" : String(recap.coachQuestions)} />
+          </dl>
+          <p className="rounded-xl bg-background/50 p-4 text-sm leading-relaxed">{reflectionText[recap.reflection]}</p>
+        </section>
+      )}
       <div role="status" className={cn("flex flex-wrap items-center justify-center gap-3 text-sm", sync.tone)}>
         {sync.text}
         {(completion.sync === "failed" || completion.sync === "pending") && (
@@ -355,6 +490,9 @@ export function CompletionPanel({ scenario, session, courseUrl, busy, onRetrySyn
         </Button>
         <Button variant="outline" className="min-h-12" onClick={onRestart} disabled={busy}><RotateCcw aria-hidden="true" /> Practice a different decision</Button>
       </div>
+      {coachEnabled && (
+        <Button variant="ghost" className="min-h-11" onClick={onTalk}><MessageCircle aria-hidden="true" /> Still unsure? Ask {coachName}</Button>
+      )}
     </div>
   );
 }

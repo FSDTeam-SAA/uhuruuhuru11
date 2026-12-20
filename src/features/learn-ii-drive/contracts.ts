@@ -48,6 +48,8 @@ export const sessionSnapshotSchema = z.object({
     /** "ai" is a personalized coach explanation; "lesson" is the approved scenario text used when the AI is unavailable. */
     source: z.enum(["ai", "lesson"]),
   }).nullable(),
+  /** The student's tries in the practice step, oldest first. Outcomes come from the scenario configuration. */
+  practice: z.array(z.object({ choiceId: z.string(), outcome: z.enum(["safer", "risky"]), at: z.string() })),
   messages: z.array(coachMessageSchema),
   completion: z.object({ completedAt: z.string(), sync: syncStatusSchema }).nullable(),
 });

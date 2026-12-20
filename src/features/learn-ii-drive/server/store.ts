@@ -70,6 +70,13 @@ const schema = [
     owner TEXT NOT NULL, role TEXT NOT NULL, text TEXT NOT NULL, via TEXT NOT NULL, created_at TEXT NOT NULL
   )`,
   `CREATE INDEX IF NOT EXISTS lesson_messages_session ON lesson_messages (session_id, seq)`,
+  // Each try in the practice step; a lesson attempt may have several. Outcomes are copied from the scenario definition.
+  `CREATE TABLE IF NOT EXISTS lesson_practice (
+    seq BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES lesson_sessions (id) ON DELETE CASCADE,
+    owner TEXT NOT NULL, choice_id TEXT NOT NULL, outcome TEXT NOT NULL, created_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS lesson_practice_session ON lesson_practice (session_id, seq)`,
   `CREATE TABLE IF NOT EXISTS launch_nonces (jti TEXT PRIMARY KEY, expires_at BIGINT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS drive_coaches (
     owner TEXT PRIMARY KEY, name TEXT NOT NULL, voice TEXT NOT NULL, avatar_id TEXT,
