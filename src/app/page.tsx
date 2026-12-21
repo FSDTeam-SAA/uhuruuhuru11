@@ -1,8 +1,9 @@
 import Image from "next/image";
-import { ArrowRight, Brain, Eye, Flame, Mic, ShieldCheck, Target } from "lucide-react";
+import { ArrowRight, Mic } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DocumentLink } from "@/features/learn-ii-drive/document-link";
 import { DriveShell, Logo } from "@/features/learn-ii-drive/drive-shell";
+import { ForkIcon, HandbookIcon, ShieldLanesIcon, WheelCoachIcon, WindshieldIcon } from "@/features/learn-ii-drive/ui/method-icons";
 import { NavLinks } from "@/features/learn-ii-drive/ui/nav-links";
 import { driveIdentity } from "@/features/learn-ii-drive/server/access";
 import { coachProfile } from "@/features/learn-ii-drive/server/coach-config";
@@ -10,11 +11,11 @@ import { loginDisabled } from "@/features/learn-ii-drive/server/config";
 import { academyLinks } from "@/features/learn-ii-drive/server/learnworlds";
 
 const pillars = [
-  { icon: Eye, brand: "II SEE", text: "Watch a realistic road situation unfold from the driver's seat." },
-  { icon: Brain, brand: "II LEARN", text: "Understand what triggered it and how it feels in the moment." },
-  { icon: Target, brand: "II EXPERIENCE", text: "Make your own decision and see where it could lead." },
-  { icon: Flame, brand: "II PRACTICE", text: "Talk it through with your AI coach and watch the safer response." },
-  { icon: ShieldCheck, brand: "II MASTER", text: "Lock in the key takeaway and carry it onto the road." },
+  { icon: WindshieldIcon, brand: "II SEE", text: "Watch a realistic road situation unfold from the driver's seat." },
+  { icon: HandbookIcon, brand: "II LEARN", text: "Understand what triggered it and how it feels in the moment." },
+  { icon: ForkIcon, brand: "II EXPERIENCE", text: "Make your own decision and see where it could lead." },
+  { icon: WheelCoachIcon, brand: "II PRACTICE", text: "Talk it through with your AI coach and watch the safer response." },
+  { icon: ShieldLanesIcon, brand: "II MASTER", text: "Lock in the key takeaway and carry it onto the road." },
 ];
 
 export default async function Home() {
@@ -56,17 +57,22 @@ export default async function Home() {
           <div className="gold-rule w-full max-w-xs" aria-hidden="true"><span className="size-2 rotate-45 bg-gold" /></div>
           <p className="max-w-xl text-muted-foreground">Every lesson follows the same path, so you build safe habits — not just memorize answers.</p>
         </div>
-        <ol className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
-          {pillars.map(({ icon: Icon, brand, text }, index) => (
-            <li key={brand} className="panel grid content-start gap-3 p-5">
-              <span className="flex items-center justify-between">
-                <span className="grid size-11 place-items-center rounded-xl bg-brand-green/40 text-gold-light ring-1 ring-gold/40"><Icon aria-hidden="true" className="size-5" /></span>
-                <span className="gold-text font-display text-3xl font-black">{index + 1}</span>
-              </span>
-              <h3 className="text-xl font-bold">{brand}.</h3>
-              <p className="text-sm leading-relaxed text-muted-foreground">{text}</p>
-            </li>
-          ))}
+        <ol className="mx-auto grid w-full max-w-2xl gap-4">
+          {pillars.map(({ icon: Icon, brand, text }, index) => {
+            const [mark, ...name] = brand.split(" ");
+            return (
+              <li key={brand} className="panel grid grid-cols-[auto_1fr_auto] items-start gap-4 p-4 sm:gap-5 sm:p-5">
+                <span className="grid size-16 place-items-center rounded-xl bg-brand-green/40 text-gold-light ring-1 ring-gold/40 sm:size-[4.5rem]">
+                  <Icon className="size-11 sm:size-12" />
+                </span>
+                <div className="grid gap-1">
+                  <h3 className="text-xl font-bold text-foreground"><span className="text-gold">{mark}</span> {name.join(" ")}.</h3>
+                  <p className="text-sm leading-relaxed text-muted-foreground">{text}</p>
+                </div>
+                <span aria-hidden="true" className="gold-text font-display text-3xl font-black">{index + 1}</span>
+              </li>
+            );
+          })}
         </ol>
       </section>
 
