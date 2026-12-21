@@ -51,7 +51,9 @@ describe("provider call", () => {
     const session = JSON.parse(form.get("session") as string);
     expect(session).toMatchObject({ type: "realtime", model: "gpt-realtime-2.1-mini", audio: { output: { voice: "marin" } } });
     expect(session.audio.input.turn_detection.type).toBe("semantic_vad");
-    expect(session.instructions).toContain("Approved safer response");
+    // Before the student decides, the call's instructions do not contain which option is safer.
+    expect(session.instructions).not.toContain("Approved safer response");
+    expect(session.instructions).toContain("Test");
     expect(result.sdp).toContain("answer");
     expect(result.expiresAt).toBeGreaterThan(Date.now());
     // The browser gets the answer only; the provider key never appears in what it receives.

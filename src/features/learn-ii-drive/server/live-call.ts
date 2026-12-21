@@ -1,18 +1,17 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { coachAvailableIn } from "../lesson-machine";
-import { resolveChoice } from "../scenarios";
 import type { DriveStudent } from "./access";
-import { liveInstructions } from "./coach-engine";
+import { liveAnnouncement, liveInstructions } from "./coach-engine";
 import { aiModels, realtimeEnabled } from "./config";
 import { DriveError } from "./http";
 import { prepareImage } from "./images";
-import { addMessageOnce, applyEvent, getDecision, getSession, listMessages, toSnapshot } from "./lesson-store";
-import { limit, sessionOrThrow } from "./orchestrator";
+import { addMessageOnceStatement, applyEventStatement, applyWrites, snapshotOf } from "./lesson-store";
+import { coachContext, limit, loadOrThrow } from "./orchestrator";
 import { ProviderError } from "./openai";
 import { createRealtimeCall, realtimeSession } from "./realtime";
 import { query, queryOne } from "./store";
-import { coachFor, voicesFor } from "./voice-coach";
+import { voicesOf } from "./voice-coach";
 
 /** A call is cut by the browser at this length; the lease expires with it, so credit use is bounded. */
 export const liveCallSeconds = 300;
@@ -27,17 +26,16 @@ const maxOutputTokens = 1200;
 
 const leaseRow = z.object({ callId: z.string().nullable() });
 
-async function sessionContext(student: DriveStudent, sessionId: string) {
-  const { session, scenario } = await sessionOrThrow(student, sessionId);
-  const decision = await getDecision(session.id);
-  const choice = decision ? resolveChoice(scenario, decision.choiceId) : null;
-  return { session, scenario, choice };
+/** The lesson as the live coach should see it: one database round trip for the session, history and coach. */
+async function liveSessionContext(student: DriveStudent, sessionId: string) {
+  const { data, session, scenario } = await loadOrThrow(student, sessionId);
+  if (!coachAvailableIn(session.state)) throw new DriveError(409, "The coach isn't available at this step.", "invalid-transition");
+  return { data, session, scenario, context: coachContext(student, data, scenario) };
 }
 
 async function instructionsFor(student: DriveStudent, sessionId: string) {
-  const { session, scenario, choice } = await sessionContext(student, sessionId);
-  if (!coachAvailableIn(session.state)) throw new DriveError(409, "The coach isn't available at this step.", "invalid-transition");
-  return liveInstructions(scenario, (await coachFor(student.owner)).name, session.state, choice, await listMessages(session.id, 40));
+  const { data, session, scenario, context } = await liveSessionContext(student, sessionId);
+  return { instructions: liveInstructions(scenario, context.coachName, session.state, context.choice, context.history, context.extra), voice: voicesOf(data.coach).realtime };
 }
 
 /** The lease proves the call was started by this student for this session and has not ended. */
@@ -53,7 +51,7 @@ async function requireLease(owner: string, sessionId: string, lease: string, gra
 /** One call per student at a time; a stale lease from a closed tab is taken over once it expires. */
 export async function startLiveCall(student: DriveStudent, sessionId: string, offer: string) {
   if (!realtimeEnabled()) throw new DriveError(503, "Live voice is not available right now. You can still use the microphone button or type.", "live-unavailable");
-  const instructions = await instructionsFor(student, sessionId);
+  const { instructions, voice } = await instructionsFor(student, sessionId);
   const lease = randomUUID();
   const now = Date.now();
   const expiresAt = now + liveCallSeconds * 1000;
@@ -69,7 +67,7 @@ export async function startLiveCall(student: DriveStudent, sessionId: string, of
     await limit("live-call", "all", 120, hour, "Live voice is busy. Please try again shortly or use the microphone button.");
     const { answer, callId } = await createRealtimeCall(offer, realtimeSession({
       model: aiModels.realtime(),
-      voice: (await voicesFor(student.owner)).realtime,
+      voice,
       transcribeModel: aiModels.realtimeTranscribe(),
       instructions,
       maxOutputTokens,
@@ -95,12 +93,16 @@ export async function saveLiveTurn(
   await requireLease(student.owner, sessionId, turn.lease, turnGraceMs);
   await limit("live-turn", student.owner, 200, 10 * 60_000, "Too many live turns. Please slow down.");
   const text = turn.role === "student" ? turn.text.slice(0, 800) : turn.text;
-  const saved = await addMessageOnce(student.owner, sessionId, turn.role, text, "live", `${turn.lease}:${turn.itemId}:${turn.role}`);
-  // Speaking to the coach counts as talking to it, exactly like a typed question.
-  if (saved && turn.role === "student") await applyEvent(student.owner, sessionId, "COACH_MESSAGE");
-  const session = await getSession(student.owner, sessionId);
-  if (!session) throw new DriveError(404, "This lesson session was not found. Reopen the lesson to continue.", "session-not-found");
-  return { session: await toSnapshot(session) };
+  // Speaking to the coach counts as talking to it, exactly like a typed question. The event only moves the
+  // lesson for a new student turn, so it rides along only when the message is new (see the guarded insert).
+  const message = addMessageOnceStatement(student.owner, sessionId, turn.role, text, "live", `${turn.lease}:${turn.itemId}:${turn.role}`);
+  const { writes, data } = await applyWrites(student.owner, sessionId, [message]);
+  if (!data) throw new DriveError(404, "This lesson session was not found. Reopen the lesson to continue.", "session-not-found");
+  if (writes[0].length > 0 && turn.role === "student") {
+    const advanced = await applyWrites(student.owner, sessionId, [applyEventStatement(student.owner, sessionId, "COACH_MESSAGE")]);
+    return { session: snapshotOf(advanced.data!) };
+  }
+  return { session: snapshotOf(data) };
 }
 
 /**
@@ -113,10 +115,17 @@ export async function liveCallPhoto(student: DriveStudent, sessionId: string, le
   return { image: await prepareImage(photo) };
 }
 
-/** Fresh instructions after the lesson moves on (for example after the student decides mid-call). */
+/**
+ * Fresh instructions after the lesson moves on (for example after the student decides mid-call), plus one
+ * line for the coach to react to that change out loud.
+ */
 export async function liveContext(student: DriveStudent, sessionId: string, lease: string) {
   await requireLease(student.owner, sessionId, lease);
-  return { instructions: await instructionsFor(student, sessionId) };
+  const { session, scenario, context } = await liveSessionContext(student, sessionId);
+  return {
+    instructions: liveInstructions(scenario, context.coachName, session.state, context.choice, context.history, context.extra),
+    announce: liveAnnouncement(session.state, context.choice, context.extra),
+  };
 }
 
 /**

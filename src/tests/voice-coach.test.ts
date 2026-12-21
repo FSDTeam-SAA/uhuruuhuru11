@@ -91,7 +91,7 @@ describe("the chosen voice is used everywhere", () => {
     expect(JSON.parse(lastProviderBody()[1].body as string).messages[0].content).toContain("You are Coach Sam");
 
     (global.fetch as jest.Mock).mockImplementation(async () => new Response(new Uint8Array([1, 2, 3]), { headers: { "Content-Type": "audio/mpeg" } }));
-    await speakMessage(who, id, turn.coachMessageId!);
+    await speakMessage(who, id, { messageId: turn.coachMessageId! });
     expect(JSON.parse(lastProviderBody()[1].body as string).voice).toBe("cedar");
 
     (global.fetch as jest.Mock).mockImplementation(async () => new Response("v=0\r\nanswer\r\n", { status: 201, headers: { Location: "/v1/realtime/calls/rtc_1" } }));

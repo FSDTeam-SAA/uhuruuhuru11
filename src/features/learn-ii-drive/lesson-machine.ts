@@ -120,3 +120,6 @@ export function methodologyStep(state: PersistedState) {
       return 4;
   }
 }
+
+/** Most practice tries one attempt may record, so a stuck client cannot grow the table without bound. */
+export const maxPracticeTries = 12;

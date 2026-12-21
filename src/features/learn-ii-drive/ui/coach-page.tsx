@@ -6,6 +6,7 @@ import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import type { LessonRequestError, SessionSnapshot } from "../contracts";
 import { methodology, methodologyStep } from "../lesson-machine";
+import { getScenario, practiceRound } from "../scenarios";
 import type { CoachProfile } from "../server/coach-config";
 import { DocumentLink } from "../document-link";
 import { CoachCustomizer } from "./coach-customizer";
@@ -67,6 +68,8 @@ export function CoachPage({ coach: initialCoach, initial, lesson, coachEnabled, 
   );
   const stepLabel = finished ? "Completed" : `Step ${step + 1} of ${methodology.length}`;
 
+  const scenario = getScenario(session.scenarioId);
+  const practiceStage = scenario ? practiceRound(scenario, session) : null;
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-[20rem_minmax(0,1fr)] lg:gap-6">
       <h1 className="sr-only">Chat with {coach.name}, your AI driving coach</h1>
@@ -123,7 +126,7 @@ export function CoachPage({ coach: initialCoach, initial, lesson, coachEnabled, 
       </aside>
 
       <CoachPanel ref={panel} variant="page" coach={coach} session={session} coachEnabled={coachEnabled} voiceEnabled={voiceEnabled} realtimeEnabled={realtimeEnabled}
-        audio={audio} onSession={setSession} onAuthError={setFatal} onCoachChange={setCoach} />
+        audio={audio} practiceStage={practiceStage} onSession={setSession} onAuthError={setFatal} onCoachChange={setCoach} />
     </div>
   );
 }

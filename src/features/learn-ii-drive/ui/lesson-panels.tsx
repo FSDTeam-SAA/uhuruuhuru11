@@ -5,13 +5,16 @@ import {
   ArrowRight, Brain, CarFront, CircleCheck, Eye, Flame, LoaderCircle, MessageCircle, Mic, Play, RotateCcw,
   ShieldCheck, Sparkles, Target, TriangleAlert, Volume2,
 } from "lucide-react";
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { SessionSnapshot } from "../contracts";
+import { planReflection } from "../cues";
 import { buildRecap, practiceSummary, reflectionText, type Recap } from "../recap";
-import { resolveChoice, saferChoice, type ScenarioChoice, type ScenarioDefinition } from "../scenarios";
+import { practiceRound, resolvePracticeChoice, saferChoice, type ScenarioChoice, type ScenarioDefinition } from "../scenarios";
 import type { CoachProfile } from "../server/coach-config";
+import { ScenarioPlayer } from "./scenario-player";
+import type { useCoachAudio } from "./use-coach-audio";
 
 export function Eyebrow({ children, tone = "gold" }: { children: ReactNode; tone?: "gold" | "emerald" }) {
   return <p className={cn("eyebrow", tone === "emerald" && "text-emerald!")}>{children}</p>;
@@ -91,23 +94,20 @@ export function IntroPanel({ scenario, coach, busy, error, onStart, voiceEnabled
               <li key={title} className="flex gap-3 text-sm">
                 <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-surface-2 text-xs font-bold text-gold">{index + 1}</span>
                 <span><span className="flex items-center gap-1.5 font-semibold"><Icon aria-hidden="true" className="size-3.5 text-muted-foreground" />{title}</span>
-                  <span className="text-muted-foreground">{text}</span></span>
+                  <span className="text-muted-foreground max-sm:hidden">{text}</span></span>
               </li>
             ))}
           </ol>
         </section>
       </div>
 
-      <section aria-labelledby="coach-howto" className="flex flex-col gap-4 panel-gold p-5 sm:flex-row sm:items-center sm:p-6">
-        <Image src={coach.photo} unoptimized={coach.custom} alt={coach.photoAlt} width={64} height={64} className="size-16 rounded-2xl object-cover ring-2 ring-gold/40" />
-        <div className="grid gap-1">
-          <h2 id="coach-howto" className="text-lg font-bold">Meet {coach.name}, your driving coach</h2>
-          <p className="text-sm leading-relaxed text-muted-foreground">
-            {coachEnabled
-              ? <>Chat with your coach at any time, from the bar at the bottom of the screen (or the panel beside the lesson on larger screens): {voiceEnabled ? <>tap the <Mic aria-label="microphone" className="inline size-3.5" /> button to talk out loud (you&apos;ll be asked for microphone permission the first time), type a message, or share a photo of a road situation.</> : "type a message or share a photo of a road situation."} After you decide, your coach also explains your choice.</>
-              : "The AI coach isn't connected in this environment. You'll see the approved lesson explanations instead."}
-          </p>
-        </div>
+      <section aria-labelledby="coach-howto" className="panel-gold grid gap-1 p-5 sm:p-6">
+        <h2 id="coach-howto" className="text-lg font-bold">{coach.name} is with you the whole way</h2>
+        <p className="text-sm leading-relaxed text-muted-foreground">
+          {coachEnabled
+            ? <>Your coach speaks at each step. Ask a question at any time from the bar at the bottom of the screen (or the panel beside the lesson on larger screens): {voiceEnabled ? <>tap the <Mic aria-label="microphone" className="inline size-3.5" /> button to talk out loud (you&apos;ll be asked for microphone permission the first time), type a message, or share a photo of a road situation.</> : "type a message or share a photo of a road situation."}</>
+            : "The AI coach isn't connected in this environment. You'll see the approved lesson explanations instead."}
+        </p>
       </section>
     </div>
   );
@@ -184,29 +184,38 @@ export function DecisionPanel({ scenario, busy, error, onDecide, onWatchAgain }:
 
 /* ───────────────────────────── Consequence ───────────────────────────── */
 
-export function ConsequencePanel({ scenario, choice, session, coach, coachEnabled, voiceEnabled, busy, error, onRetryExplanation, onTalk, onListen, onContinue }: {
+export function ConsequencePanel({ scenario, choice, session, coach, coachEnabled, voiceEnabled, busy, personalizing, error, onRetryExplanation, onTalk, onListen, onContinue }: {
   scenario: ScenarioDefinition; choice: ScenarioChoice; session: SessionSnapshot; coach: CoachProfile;
-  coachEnabled: boolean; voiceEnabled: boolean; busy: boolean; error: string | null;
+  coachEnabled: boolean; voiceEnabled: boolean; busy: boolean; personalizing: boolean; error: string | null;
   onRetryExplanation: () => void; onTalk: () => void; onListen: (messageId: string) => void; onContinue: () => void;
 }) {
   const { consequence } = choice;
   const explanation = session.explanation;
   const spoken = explanation?.source === "ai" ? session.messages.find((message) => message.role === "coach" && message.text === explanation.text) : undefined;
+  // "And then…" beats over the scenario's own picture: where this choice could lead, before the explanation of why.
+  const sequence = consequence.sequence
+    ? ({ kind: "storyboard", poster: scenario.media.poster, alt: scenario.media.alt, beats: consequence.sequence } as const) : null;
   return (
     <div className="grid gap-5">
       <div className={cn("grid gap-4 p-5 sm:p-6", choice.outcome === "safer" ? "panel-green" : "panel-danger")}>
         <div className="flex flex-wrap items-center gap-3"><OutcomeBadge outcome={choice.outcome} /><span className="text-sm text-muted-foreground">You chose: <span className="text-foreground">{choice.label}</span></span></div>
         <h1 tabIndex={-1} className="text-2xl font-bold sm:text-3xl">{consequence.headline}</h1>
+        {sequence && <ScenarioPlayer media={sequence} label="What could happen next" autoPlay allowSkip onFinished={() => undefined} />}
         <div className="flex gap-3 rounded-xl bg-background/60 p-4">
           <Image src={coach.photo} unoptimized={coach.custom} alt="" width={40} height={40} className="size-10 shrink-0 rounded-xl object-cover" />
           <div className="grid min-w-0 gap-2">
             <p className="text-xs font-semibold text-gold">{explanation?.source === "ai" ? `${coach.name} explains` : "Lesson explanation"}</p>
             <p className="leading-relaxed">{explanation?.text ?? consequence.summary}</p>
+            {personalizing && (
+              <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+                <LoaderCircle aria-hidden="true" className="size-4 animate-spin" /> {coach.name} is putting this in your words…
+              </p>
+            )}
             <div className="flex flex-wrap gap-2">
               {spoken && voiceEnabled && <Button variant="outline" size="sm" className="min-h-9" onClick={() => onListen(spoken.id)}><Volume2 aria-hidden="true" /> Listen</Button>}
-              {explanation?.source !== "ai" && coachEnabled && (
+              {explanation?.source !== "ai" && coachEnabled && !personalizing && (
                 <Button variant="outline" size="sm" className="min-h-9" onClick={onRetryExplanation} disabled={busy}>
-                  {busy ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : <Sparkles aria-hidden="true" />} Get a personalized explanation
+                  <Sparkles aria-hidden="true" /> Get a personalized explanation
                 </Button>
               )}
             </div>
@@ -215,12 +224,15 @@ export function ConsequencePanel({ scenario, choice, session, coach, coachEnable
         </div>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2">
-        <InfoCard title="What could happen" items={consequence.consequences} />
-        <InfoCard title="Risks to you and others" items={consequence.risks} />
-        <InfoCard title="How it could escalate" text={consequence.escalation} />
-        <InfoCard title="The safer response" text={consequence.saferResponse} tone="safe" />
-      </div>
+      <InfoCard title="The safer response" text={consequence.saferResponse} tone="safe" />
+      <details className="group panel p-4">
+        <summary className="min-h-9 cursor-pointer text-sm font-bold focus-visible:outline-2 focus-visible:outline-ring">See the full breakdown</summary>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <InfoCard title="What could happen" items={consequence.consequences} />
+          <InfoCard title="Risks to you and others" items={consequence.risks} />
+          <InfoCard title="How it could escalate" text={consequence.escalation} />
+        </div>
+      </details>
 
       <div className="drive-cta flex items-center justify-end gap-3 lg:justify-between">
         {/* On phones the coach bar at the bottom of the screen already does this. */}
@@ -250,20 +262,29 @@ function InfoCard({ title, items, text, tone }: { title: string; items?: string[
 /* ───────────────────────────── Safer replay ───────────────────────────── */
 
 export function ReplayCompare({ scenario, choice }: { scenario: ScenarioDefinition; choice: ScenarioChoice }) {
-  const safer = scenario.choices.find((option) => option.outcome === "safer")!;
+  const safer = saferChoice(scenario);
   return (
     <div className="grid gap-4">
-      <div className="grid gap-3 sm:grid-cols-2">
-        <div className={cn("p-4", choice.outcome === "safer" ? "panel-green" : "panel-danger")}>
-          <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Your decision</p>
-          <p className="mt-1.5 font-semibold">{choice.label}</p>
-          <div className="mt-2"><OutcomeBadge outcome={choice.outcome} /></div>
-        </div>
+      {choice.outcome === "safer" ? (
+        // Showing the same answer twice ("your decision" and "safer response") would be empty, so say it once.
         <div className="panel-green p-4">
-          <p className="text-xs font-semibold uppercase tracking-wider text-emerald">Safer response</p>
+          <p className="text-xs font-semibold uppercase tracking-wider text-emerald">You chose the safer response</p>
           <p className="mt-1.5 font-semibold">{safer.label}</p>
+          <p className="mt-1 text-sm text-muted-foreground">Here is what it looks like done well.</p>
         </div>
-      </div>
+      ) : (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className="panel-danger p-4">
+            <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Your decision</p>
+            <p className="mt-1.5 font-semibold">{choice.label}</p>
+            <div className="mt-2"><OutcomeBadge outcome={choice.outcome} /></div>
+          </div>
+          <div className="panel-green p-4">
+            <p className="text-xs font-semibold uppercase tracking-wider text-emerald">Safer response</p>
+            <p className="mt-1.5 font-semibold">{safer.label}</p>
+          </div>
+        </div>
+      )}
       <div className="panel-gold p-4">
         <p className="eyebrow">The key difference</p>
         <p className="mt-1.5 leading-relaxed">{scenario.saferReplay.keyDifference}</p>
@@ -280,8 +301,9 @@ export function ReplayCompare({ scenario, choice }: { scenario: ScenarioDefiniti
 /* ───────────────────────────── Practice ───────────────────────────── */
 
 /**
- * "Your turn": the student chooses again after the replay. Feedback is the scenario's own approved
- * wording for the chosen response; no AI is involved and nothing is scored against the student.
+ * "Your turn": the student chooses again after the replay, then faces a harder version of the situation.
+ * Which question comes next is derived from what the server stored (`practiceRound`), so it survives a
+ * refresh. Feedback is the scenario's own approved wording; no AI is involved and nothing is scored.
  */
 export function PracticePanel({ scenario, session, busy, error, onTry, onContinue }: {
   scenario: ScenarioDefinition; session: SessionSnapshot; busy: boolean; error: string | null;
@@ -290,16 +312,27 @@ export function PracticePanel({ scenario, session, busy, error, onTry, onContinu
   const [choice, setChoice] = useState<string>();
   const [reviewing, setReviewing] = useState(false);
   const tries = session.practice.length;
-  const last = tries > 0 ? resolveChoice(scenario, session.practice[tries - 1].choiceId) : null;
+  // A try that was shown ahead of the server and then rejected disappears; its feedback must too.
+  const reviewedAt = useRef(0);
+  useEffect(() => {
+    if (reviewing && tries < reviewedAt.current) setReviewing(false);
+  }, [reviewing, tries]);
+  const round = practiceRound(scenario, session);
+  // After a safer harder-version answer the student may still try it again, so "done" shows the harder question.
+  const active = round === "done" ? "challenge" : round;
+  const lastTry = tries > 0 ? session.practice[tries - 1] : null;
+  const last = lastTry ? resolvePracticeChoice(scenario, lastTry.choiceId) : null;
+  const choices = active === "challenge" ? scenario.challenge.choices : scenario.choices;
+  const roundTries = session.practice.filter((attempt) => choices.some((option) => option.id === attempt.choiceId)).length;
   // Rotating the order (also away from the order the decision step used) keeps the student reading the
   // options instead of remembering a letter.
-  const offset = (tries + 1) % scenario.choices.length;
-  const options = [...scenario.choices.slice(offset), ...scenario.choices.slice(0, offset)];
-  const safer = saferChoice(scenario);
+  const offset = (roundTries + 1) % choices.length;
+  const options = [...choices.slice(offset), ...choices.slice(0, offset)];
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!choice || busy) return;
+    reviewedAt.current = tries + 1;
     if (await onTry(choice)) setReviewing(true);
   }
   function tryAgain() {
@@ -308,7 +341,10 @@ export function PracticePanel({ scenario, session, busy, error, onTry, onContinu
   }
 
   if (reviewing && last) {
-    const good = last.outcome === "safer";
+    const good = last.choice.outcome === "safer";
+    const saferOfRound = (last.round === "challenge" ? scenario.challenge.choices : scenario.choices).find((option) => option.outcome === "safer")!;
+    // A safer repeat answer opens the harder version; a safer harder answer finishes practice.
+    const harderNext = good && last.round === "repeat" && round === "challenge";
     return (
       <div className="grid gap-5">
         <div className="grid gap-1">
@@ -316,20 +352,25 @@ export function PracticePanel({ scenario, session, busy, error, onTry, onContinu
           <h1 tabIndex={-1} className="text-2xl font-bold sm:text-3xl">{good ? "That's the safer response." : "Not quite — here's what could happen."}</h1>
         </div>
         <div className={cn("grid gap-3 p-5 sm:p-6", good ? "panel-green" : "panel-danger")} role="status">
-          <div className="flex flex-wrap items-center gap-3"><OutcomeBadge outcome={last.outcome} /><span className="text-sm text-muted-foreground">You chose: <span className="text-foreground">{last.label}</span></span></div>
-          <p className="font-display text-xl font-semibold leading-snug">{last.consequence.headline}</p>
-          <p className="leading-relaxed text-muted-foreground">{last.consequence.summary}</p>
+          <div className="flex flex-wrap items-center gap-3"><OutcomeBadge outcome={last.choice.outcome} /><span className="text-sm text-muted-foreground">You chose: <span className="text-foreground">{last.choice.label}</span></span></div>
+          <p className="font-display text-xl font-semibold leading-snug">{last.choice.consequence.headline}</p>
+          <p className="leading-relaxed text-muted-foreground">{last.choice.consequence.summary}</p>
           {!good && (
             <div className="rounded-xl bg-background/60 p-4">
               <p className="text-xs font-semibold uppercase tracking-wider text-emerald">The safer response</p>
-              <p className="mt-1 font-semibold">{safer.label}</p>
-              <p className="mt-1 text-sm leading-relaxed text-muted-foreground">{safer.consequence.saferResponse}</p>
+              <p className="mt-1 font-semibold">{saferOfRound.label}</p>
+              <p className="mt-1 text-sm leading-relaxed text-muted-foreground">{saferOfRound.consequence.saferResponse}</p>
             </div>
           )}
         </div>
         {error && <p role="alert" className="rounded-lg bg-danger/10 px-3 py-2 text-sm text-danger">{error}</p>}
         <div className="drive-cta flex items-center justify-end gap-2 sm:gap-3">
-          {good ? (
+          {harderNext ? (
+            <>
+              <Button variant="ghost" className="min-h-12 shrink-0" onClick={onContinue} disabled={busy}>Skip to summary</Button>
+              <Button className="min-h-12 flex-1 px-6 text-base font-semibold sm:flex-none" onClick={tryAgain} disabled={busy}>Try a harder version <ArrowRight aria-hidden="true" /></Button>
+            </>
+          ) : good ? (
             <>
               <Button variant="ghost" className="min-h-12 shrink-0" onClick={tryAgain} disabled={busy}><RotateCcw aria-hidden="true" /> Try again</Button>
               <Button className="min-h-12 flex-1 px-6 text-base font-semibold sm:flex-none" onClick={onContinue} disabled={busy}>
@@ -351,13 +392,18 @@ export function PracticePanel({ scenario, session, busy, error, onTry, onContinu
     <form onSubmit={submit} aria-busy={busy} className="grid gap-5">
       <div className="grid gap-1">
         <Eyebrow tone="emerald">Practice it</Eyebrow>
-        <h1 tabIndex={-1} className="text-2xl font-bold sm:text-3xl">Your turn</h1>
-        <p className="text-muted-foreground">Same situation: {scenario.briefing.trigger} Now that you&apos;ve seen the safer response, what would you do?</p>
+        <h1 tabIndex={-1} className="text-2xl font-bold sm:text-3xl">{active === "challenge" ? "A harder version" : "Your turn"}</h1>
+        <p className="text-muted-foreground">
+          {active === "challenge"
+            ? scenario.challenge.situation
+            : <>Same situation: {scenario.briefing.trigger} Now that you&apos;ve seen the safer response, what would you do?</>}
+        </p>
       </div>
       <fieldset disabled={busy} className="grid gap-3">
-        <legend className="sr-only">{scenario.checkpoint.prompt}</legend>
+        <legend className="sr-only">{active === "challenge" ? scenario.challenge.prompt : scenario.checkpoint.prompt}</legend>
+        {active === "challenge" && <p className="font-display text-xl font-bold" aria-hidden="true">{scenario.challenge.prompt}</p>}
         {options.map((option, index) => (
-          <ChoiceOption key={option.id} option={option} letter={String.fromCharCode(65 + index)} name="practice" selected={choice === option.id} onSelect={() => setChoice(option.id)} />
+          <ChoiceOption key={`${active}-${option.id}`} option={option} letter={String.fromCharCode(65 + index)} name="practice" selected={choice === option.id} onSelect={() => setChoice(option.id)} />
         ))}
       </fieldset>
       {error && <p role="alert" className="rounded-lg bg-danger/10 px-3 py-2 text-sm text-danger">{error}</p>}
@@ -373,9 +419,92 @@ export function PracticePanel({ scenario, session, busy, error, onTry, onContinu
 
 /* ───────────────────────────── Summary ───────────────────────────── */
 
-export function SummaryPanel({ scenario, choice, recap, busy, error, onReplay, onFinish }: {
-  scenario: ScenarioDefinition; choice: ScenarioChoice; recap: Recap | null; busy: boolean; error: string | null;
-  onReplay: () => void; onFinish: () => void;
+type PlanResult = { coachError: string | null } | null;
+
+/**
+ * The student's own words: one sentence on what they will do next time and why. The coach reflects it
+ * back against the approved safer response; nothing grades it, and finishing the lesson does not require it.
+ */
+function PlanCard({ session, coach, coachEnabled, voiceEnabled, audio, busy, onSubmit }: {
+  session: SessionSnapshot; coach: CoachProfile; coachEnabled: boolean; voiceEnabled: boolean;
+  audio: ReturnType<typeof useCoachAudio>; busy: boolean; onSubmit: (text: string) => Promise<PlanResult>;
+}) {
+  const fieldId = useId();
+  const [draft, setDraft] = useState(session.plan?.text ?? "");
+  const [editing, setEditing] = useState(!session.plan);
+  const [coachError, setCoachError] = useState<string | null>(null);
+  const reflection = planReflection(session);
+  const text = draft.trim();
+
+  async function send() {
+    if (text.length < 3 || busy) return;
+    const result = await onSubmit(text);
+    if (!result) return;
+    setCoachError(result.coachError);
+    setEditing(false);
+  }
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    void send();
+  }
+
+  if (session.plan && !editing) {
+    return (
+      <section aria-labelledby={fieldId} className="panel-gold grid gap-3 p-5 sm:p-6">
+        <h2 id={fieldId} className="text-lg font-bold">Your plan</h2>
+        <blockquote className="border-l-2 border-gold pl-3 font-display text-lg leading-snug">{session.plan.text}</blockquote>
+        {reflection && (
+          <div className="grid gap-2 rounded-xl bg-background/60 p-4">
+            <p className="text-xs font-semibold text-gold">{coach.name}</p>
+            <p className="leading-relaxed">{reflection.text}</p>
+            {voiceEnabled && (
+              <div>
+                <Button variant="outline" size="sm" className="min-h-9" onClick={() => { audio.unlock(); void audio.play(reflection.id); }}><Volume2 aria-hidden="true" /> Listen</Button>
+              </div>
+            )}
+          </div>
+        )}
+        {!reflection && coachEnabled && (
+          <div className="flex flex-wrap items-center gap-3">
+            <p role="alert" className="text-sm text-warning">{coachError ?? `${coach.name} hasn't answered yet.`}</p>
+            <Button variant="outline" size="sm" className="min-h-9" disabled={busy} onClick={() => void send()}>
+              {busy ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : <RotateCcw aria-hidden="true" />} Ask {coach.name} again
+            </Button>
+          </div>
+        )}
+        <div>
+          <Button variant="ghost" size="sm" className="min-h-9" onClick={() => setEditing(true)} disabled={busy}>Change my plan</Button>
+        </div>
+      </section>
+    );
+  }
+
+  return (
+    <form onSubmit={submit} aria-busy={busy} className="panel-gold grid gap-3 p-5 sm:p-6">
+      <div className="grid gap-1">
+        <h2 className="text-lg font-bold"><label htmlFor={fieldId}>Your plan for next time</label></h2>
+        <p className="text-sm text-muted-foreground">One sentence: what will you do when someone tailgates you, and why? {coachEnabled ? `${coach.name} will respond.` : ""}</p>
+      </div>
+      <textarea id={fieldId} rows={3} maxLength={400} value={draft} disabled={busy} onChange={(event) => setDraft(event.target.value)}
+        placeholder="Next time, I will… because…"
+        className="min-h-24 w-full resize-y rounded-xl border border-border bg-background p-3 text-base leading-relaxed focus-visible:outline-2 focus-visible:outline-ring" />
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-xs text-muted-foreground">{draft.length}/400</span>
+        <div className="flex items-center gap-2">
+          {session.plan && <Button type="button" variant="ghost" className="min-h-11" onClick={() => { setDraft(session.plan!.text); setEditing(false); }} disabled={busy}>Cancel</Button>}
+          <Button type="submit" className="min-h-11" disabled={text.length < 3 || busy}>
+            {busy ? <><LoaderCircle aria-hidden="true" className="animate-spin" /> Saving…</> : coachEnabled ? <>Share with {coach.name} <ArrowRight aria-hidden="true" /></> : "Save my plan"}
+          </Button>
+        </div>
+      </div>
+    </form>
+  );
+}
+
+export function SummaryPanel({ scenario, choice, session, coach, coachEnabled, voiceEnabled, audio, recap, busy, error, onSubmitPlan, onReplay, onFinish }: {
+  scenario: ScenarioDefinition; choice: ScenarioChoice; session: SessionSnapshot; coach: CoachProfile; coachEnabled: boolean; voiceEnabled: boolean;
+  audio: ReturnType<typeof useCoachAudio>; recap: Recap | null; busy: boolean; error: string | null;
+  onSubmitPlan: (text: string) => Promise<PlanResult>; onReplay: () => void; onFinish: () => void;
 }) {
   const safer = saferChoice(scenario);
   const rows = [
@@ -391,6 +520,7 @@ export function SummaryPanel({ scenario, choice, recap, busy, error, onReplay, o
         <Eyebrow>Master it</Eyebrow>
         <h1 tabIndex={-1} className="text-3xl font-bold sm:text-4xl">Lesson summary</h1>
       </div>
+      <PlanCard session={session} coach={coach} coachEnabled={coachEnabled} voiceEnabled={voiceEnabled} audio={audio} busy={busy} onSubmit={onSubmitPlan} />
       <dl className="divide-y divide-border overflow-hidden panel">
         {rows.map(({ label, body }) => (
           <div key={label} className="grid gap-1 p-4 sm:grid-cols-[12rem_1fr] sm:gap-4 sm:p-5">
@@ -466,11 +596,17 @@ export function CompletionPanel({ scenario, session, coachName, coachEnabled, co
         </p>
       </div>
       <p className="max-w-xl font-display text-lg leading-snug">&ldquo;{scenario.takeaway}&rdquo;</p>
+      {session.plan && (
+        <figure className="grid max-w-xl gap-1 rounded-xl bg-background/50 px-5 py-4 text-left">
+          <figcaption className="text-xs font-semibold uppercase tracking-wider text-emerald">Your plan for next time</figcaption>
+          <blockquote className="leading-relaxed [overflow-wrap:anywhere]">{session.plan.text}</blockquote>
+        </figure>
+      )}
       {recap && (
         <section aria-label="Your lesson at a glance" className="grid w-full max-w-2xl gap-3 text-left">
           <dl className="grid grid-cols-3 gap-2 sm:gap-3">
             <RecapTile label="Your first instinct" value={recap.first.outcome === "safer" ? "Safer choice" : "Risky choice"} tone={recap.first.outcome} />
-            <RecapTile label="Practice" value={practiceSummary(recap)} tone={recap.saferOnTry ? "safer" : undefined} />
+            <RecapTile label="Practice" value={practiceSummary(recap)} tone={recap.saferOnTry || recap.challenge.saferOnTry ? "safer" : undefined} />
             <RecapTile label="Coach questions" value={recap.coachQuestions === 0 ? "None asked" : String(recap.coachQuestions)} />
           </dl>
           <p className="rounded-xl bg-background/50 p-4 text-sm leading-relaxed">{reflectionText[recap.reflection]}</p>

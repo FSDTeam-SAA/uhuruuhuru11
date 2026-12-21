@@ -569,14 +569,30 @@ export function useRealtimeCall({ sessionId, onSession, onAuthError }: Options) 
     send({ type: "response.create" });
   }, [sessionId]);
 
-  /** Gives the open call fresh instructions after the lesson moves to another step. */
+  // The latest activity, readable inside callbacks without making them change with every status update.
+  const activity = useRef(status.activity);
+  useEffect(() => {
+    activity.current = status.activity;
+  }, [status.activity]);
+
+  /** Gives the open call fresh instructions after the lesson moves to another step, and lets the coach react out loud. */
   const refreshContext = useCallback(async () => {
     const call = current.current;
     if (!call?.lease || call.channel.readyState !== "open") return;
     try {
-      const { instructions } = await lessonRequest(`/api/lessons/sessions/${sessionId}/live/context`, liveContextResponseSchema, postJson({ lease: call.lease }));
+      const { instructions, announce } = await lessonRequest(`/api/lessons/sessions/${sessionId}/live/context`, liveContextResponseSchema, postJson({ lease: call.lease }));
       if (current.current === call && call.channel.readyState === "open") {
         call.channel.send(JSON.stringify({ type: "session.update", session: { type: "realtime", instructions } }));
+        const quiet = activity.current === "listening" && !call.turns.some((turn) => turn.audio === "playing" || turn.audio === "waiting");
+        if (announce && quiet) {
+          // A system item plus a plain response: a per-response `instructions` value would replace the lesson
+          // grounding just sent. System items are not student or coach turns, so nothing is saved for them.
+          call.channel.send(JSON.stringify({
+            type: "conversation.item.create",
+            item: { type: "message", role: "system", content: [{ type: "input_text", text: announce }] },
+          }));
+          call.channel.send(JSON.stringify({ type: "response.create" }));
+        }
       }
     } catch {
       // The call keeps its earlier instructions; they stay accurate for the approved lesson content.

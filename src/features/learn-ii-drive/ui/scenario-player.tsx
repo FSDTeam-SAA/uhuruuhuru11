@@ -5,7 +5,7 @@ import { Pause, Play, RotateCcw, SkipForward, TriangleAlert } from "lucide-react
 import { useEffect, useEffectEvent, useReducer, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import type { ScenarioMedia, StoryBeat } from "../scenarios";
+import { beatDuration, type ScenarioMedia, type StoryBeat } from "../scenarios";
 
 const tick = 100;
 
@@ -46,7 +46,7 @@ function MediaFrame({ label, tone, children }: { label: string; tone: "scenario"
 
 function LoadFailure({ onRetry }: { onRetry: () => void }) {
   return (
-    <div role="alert" className="absolute inset-0 grid place-items-center bg-background/90 p-6 text-center">
+    <div role="alert" className="absolute inset-0 z-20 grid place-items-center bg-background/90 p-6 text-center">
       <div className="grid max-w-sm justify-items-center gap-3">
         <TriangleAlert aria-hidden="true" className="size-7 text-warning" />
         <p className="font-semibold">The scenario media couldn&apos;t load.</p>
@@ -58,7 +58,7 @@ function LoadFailure({ onRetry }: { onRetry: () => void }) {
 }
 
 type Playback = { index: number; elapsed: number; finished: boolean; playing: boolean };
-type PlaybackAction = { type: "tick" | "restart" | "skip" | "play" | "pause" };
+type PlaybackAction = { type: "tick" | "restart" | "skip" | "play" | "pause" | "next" };
 
 function advance(state: Playback, action: PlaybackAction, beats: StoryBeat[]): Playback {
   switch (action.type) {
@@ -69,11 +69,17 @@ function advance(state: Playback, action: PlaybackAction, beats: StoryBeat[]): P
     case "restart":
       return { index: 0, elapsed: 0, finished: false, playing: true };
     case "skip":
-      return { index: beats.length - 1, elapsed: beats.at(-1)!.durationMs, finished: true, playing: false };
+      return { index: beats.length - 1, elapsed: beatDuration(beats.at(-1)!), finished: true, playing: false };
+    case "next":
+      // A tap moves on to the next moment (like a story); on the last one it finishes the scene.
+      if (state.finished) return state;
+      return state.index === beats.length - 1
+        ? { ...state, elapsed: beatDuration(beats[state.index]), finished: true, playing: false }
+        : { ...state, index: state.index + 1, elapsed: 0, playing: true };
     case "tick": {
       if (!state.playing || state.finished) return state;
       const elapsed = state.elapsed + tick;
-      if (elapsed < beats[state.index].durationMs) return { ...state, elapsed };
+      if (elapsed < beatDuration(beats[state.index])) return { ...state, elapsed };
       if (state.index === beats.length - 1) return { ...state, elapsed, finished: true, playing: false };
       return { ...state, index: state.index + 1, elapsed: 0 };
     }
@@ -103,6 +109,7 @@ function StoryboardPlayer({ media, label, tone = "scenario", autoPlay = false, a
 
   const restart = () => dispatch({ type: "restart" });
   const skip = () => dispatch({ type: "skip" });
+  const next = () => dispatch({ type: "next" });
   const setPlaying = (value: boolean) => dispatch({ type: value ? "play" : "pause" });
 
   const source = beat.image ?? media.poster;
@@ -134,6 +141,15 @@ function StoryboardPlayer({ media, label, tone = "scenario", autoPlay = false, a
         <span className="pointer-events-none absolute right-3 top-3 rounded-full bg-black/50 px-3 py-1 text-xs text-white/85 backdrop-blur-md">
           {index + 1} / {media.beats.length}
         </span>
+        {!finished && !failed && (
+          <button type="button" onClick={next} aria-label="Next moment"
+            className="absolute inset-0 z-10 cursor-pointer focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-ring" />
+        )}
+        {!finished && !failed && index === 0 && (
+          <span aria-hidden="true" className="pointer-events-none absolute right-3 top-12 z-10 animate-pulse rounded-full bg-black/60 px-3 py-1 text-xs text-white/90 backdrop-blur-md motion-reduce:animate-none">
+            Tap to continue
+          </span>
+        )}
         {finished && endOverlay}
         {failed && <LoadFailure onRetry={() => { setFailed(false); setAttempt((value) => value + 1); }} />}
       </MediaFrame>
@@ -150,7 +166,7 @@ function StoryboardPlayer({ media, label, tone = "scenario", autoPlay = false, a
         )}
         <div className="flex flex-1 gap-1" role="progressbar" aria-label="Playback progress" aria-valuemin={0} aria-valuemax={media.beats.length} aria-valuenow={finished ? media.beats.length : index}>
           {media.beats.map((item, position) => {
-            const fill = position < index || finished ? 100 : position === index ? Math.min(100, (elapsed / item.durationMs) * 100) : 0;
+            const fill = position < index || finished ? 100 : position === index ? Math.min(100, (elapsed / beatDuration(item)) * 100) : 0;
             return (
               <span key={item.id} className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/10">
                 <span className={cn("block h-full rounded-full", tone === "safer" ? "bg-emerald" : "bg-gold")} style={{ width: `${fill}%` }} />

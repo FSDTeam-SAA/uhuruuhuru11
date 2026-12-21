@@ -30,14 +30,24 @@ const formSchema = z.object({
   voice: coachVoiceSchema,
 });
 
+export type StoredCoach = z.infer<typeof row>;
+
+export function parseStoredCoach(found: Record<string, unknown>): StoredCoach {
+  return row.parse(found);
+}
+
 async function storedCoach(owner: string) {
   const found = await queryOne("SELECT name, voice, updated_at FROM drive_voice_coaches WHERE owner = $1", [owner]);
-  return found ? row.parse(found) : null;
+  return found ? parseStoredCoach(found) : null;
 }
 
 /** The coach this student talks to: their own if they made one, otherwise the academy's. */
 export async function coachFor(owner: string): Promise<CoachProfile> {
-  const own = await storedCoach(owner);
+  return profileOf(await storedCoach(owner));
+}
+
+/** The same profile from a coach row that a request has already loaded (no extra lookup). */
+export function profileOf(own: StoredCoach | null): CoachProfile {
   if (!own) return coachProfile();
   // The version in the URL changes with every save, so browsers can cache each picture for good.
   const version = createHash("sha256").update(own.updatedAt).digest("hex").slice(0, 12);
@@ -54,7 +64,10 @@ export async function coachFor(owner: string): Promise<CoachProfile> {
 
 /** The provider voices for this student's coach. */
 export async function voicesFor(owner: string) {
-  const own = await storedCoach(owner);
+  return voicesOf(await storedCoach(owner));
+}
+
+export function voicesOf(own: StoredCoach | null) {
   return own
     ? { speech: coachVoices[own.voice], realtime: coachVoices[own.voice] }
     : { speech: academySpeechVoice(), realtime: aiModels.realtimeVoice() };

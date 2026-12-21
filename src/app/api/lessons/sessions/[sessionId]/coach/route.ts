@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { readBody } from "@/features/learn-ii-drive/server/access";
-import { DriveError, driveJson } from "@/features/learn-ii-drive/server/http";
+import { DriveError, driveJson, driveStream, wantsStream } from "@/features/learn-ii-drive/server/http";
 import { maxImageBytes, prepareImage } from "@/features/learn-ii-drive/server/images";
 import { coachTurn, retryCoachTurn, transcribeTurn } from "@/features/learn-ii-drive/server/orchestrator";
 import { parseJson, sessionRoute, type SessionRouteContext } from "@/features/learn-ii-drive/server/routes";
@@ -49,10 +49,15 @@ export function POST(request: Request, context: SessionRouteContext) {
       const image = photo instanceof File ? await prepareImage(photo) : undefined;
       const earlier = form.get("imageContext") === "earlier";
       if (!text && (!image || earlier)) throw new DriveError(400, "Type a message, record your voice, or share a photo.", "invalid-request");
-      return driveJson(await coachTurn(student, sessionId, text, via, image ? { url: image, earlier } : undefined));
+      const turn = (onDelta?: (piece: string) => void) => coachTurn(student, sessionId, text, via, image ? { url: image, earlier } : undefined, onDelta);
+      return wantsStream(request) ? driveStream(turn) : driveJson(await turn());
     }
     const input = await parseJson(request, textInput);
-    if ("retry" in input) return driveJson(await retryCoachTurn(student, sessionId));
-    return driveJson(await coachTurn(student, sessionId, input.text, "text"));
+    if ("retry" in input) {
+      return wantsStream(request) ? driveStream((onDelta) => retryCoachTurn(student, sessionId, onDelta)) : driveJson(await retryCoachTurn(student, sessionId));
+    }
+    return wantsStream(request)
+      ? driveStream((onDelta) => coachTurn(student, sessionId, input.text, "text", undefined, onDelta))
+      : driveJson(await coachTurn(student, sessionId, input.text, "text"));
   });
 }

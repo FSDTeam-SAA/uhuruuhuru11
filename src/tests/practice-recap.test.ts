@@ -85,6 +85,7 @@ function snapshot(first: string, tries: [string, "safer" | "risky"][], studentMe
     id: "00000000-0000-4000-8000-000000000000", scenarioId: "road-rage", attempt: 1, state: "LEARNING_SUMMARY",
     decision: { choiceId: first, outcome, decidedAt: "2026-01-01T00:00:00Z" }, explanation: null,
     practice: tries.map(([choiceId, result]) => ({ choiceId, outcome: result, at: "2026-01-01T00:00:00Z" })),
+    plan: null,
     messages: Array.from({ length: studentMessages }, (_, index) => ({ id: String(index), role: "student" as const, text: "q", via: "text" as const, createdAt: "2026-01-01T00:00:00Z" })),
     completion: null,
   };

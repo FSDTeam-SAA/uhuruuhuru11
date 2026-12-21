@@ -25,6 +25,13 @@ export const driveIdentity = cache(async (): Promise<DriveStudent | null> => {
   return { ...session.user, owner: `${kind}:${session.user.id}` };
 });
 
+/** The first name only, for the coach to use in conversation; null for guests and anything that is not a plain name. */
+export function firstName(student: Pick<DriveStudent, "name" | "guest">) {
+  if (student.guest) return null;
+  const word = student.name.trim().split(/\s+/)[0] ?? "";
+  return /^\p{L}[\p{L}'’-]{1,23}$/u.test(word) ? word : null;
+}
+
 // Successful enrollment checks are reused briefly so every coach turn does not call LearnWorlds.
 // Negative or unavailable results are never cached, so a newly enrolled student is not blocked.
 const enrollmentTtlMs = 5 * 60_000;
@@ -48,6 +55,15 @@ export const learningAccess = cache(async () => {
   if (!student) return { student, access: "signed-out" } as const;
   return { student, access: await studentAccess(student) };
 });
+
+/**
+ * For GET requests the browser itself makes (an audio element): refuses a request another site triggered.
+ * Browsers always send Sec-Fetch-Site; the session cookie is SameSite=Lax, so older browsers send no login anyway.
+ */
+export function sameSiteFetch(request: Request) {
+  const site = request.headers.get("sec-fetch-site");
+  return site === null || site === "same-origin" || site === "none";
+}
 
 /**
  * CSRF guard: a state-changing request must come from this app's own origin. The origin is the

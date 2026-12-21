@@ -1,15 +1,19 @@
 "use client";
 
 import Image from "next/image";
-import { ArrowRight, AudioLines, ChevronUp, LoaderCircle, LogOut, RotateCcw, WifiOff } from "lucide-react";
+import { ArrowRight, AudioLines, ChevronUp, LoaderCircle, LogOut, RotateCcw, UserPen, WifiOff } from "lucide-react";
+import type { z } from "zod";
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import {
-  lessonRequest, LessonRequestError, postJson, sessionSnapshotSchema, type SessionSnapshot,
+  lessonRequest, LessonRequestError, planResponseSchema, postJson, sessionSnapshotSchema, type SessionSnapshot,
 } from "../contracts";
-import { methodologyStep, type ClientEvent } from "../lesson-machine";
-import { resolveChoice, type ScenarioDefinition } from "../scenarios";
+import { cueFor, cueText as cueTextFor, likelyNextCueIds, planReflection } from "../cues";
+import { maxPracticeTries, methodologyStep, nextState, type ClientEvent } from "../lesson-machine";
+import { practiceRound, resolveChoice, resolvePracticeChoice, type ScenarioDefinition } from "../scenarios";
 import type { CoachProfile } from "../server/coach-config";
+import { CoachCueCard } from "./coach-cue";
+import { CoachCustomizer } from "./coach-customizer";
 import { CoachPanel } from "./coach-panel";
 import {
   CompletionPanel, ConsequencePanel, DecisionPanel, Eyebrow, IntroPanel, PracticePanel, ReplayCompare, SummaryPanel,
@@ -19,19 +23,24 @@ import { LessonStepper } from "./lesson-stepper";
 import { ScenarioPlayer } from "./scenario-player";
 import { StatusScreen } from "./status-screen";
 import { DocumentLink } from "../document-link";
-import { useCoachAudio } from "./use-coach-audio";
+import { useCoachAudio, type AudioTarget } from "./use-coach-audio";
 import { useSheetViewport } from "./use-sheet-viewport";
+import { useAutoVoice } from "./use-voice-preference";
 import { cn } from "@/lib/utils";
 
 const desktopQuery = "(min-width: 1024px)";
+/** A spinner only appears when the server has not answered after this long, so quick answers never flash one. */
+const slowAfterMs = 400;
 
 const staleSession = (failure: LessonRequestError) => failure.code === "session-not-found" || failure.code === "session-restarted";
 
-type Pending = "event" | "decide" | "practice" | "explanation" | "complete" | "restart" | null;
+type Pending = "event" | "decide" | "practice" | "plan" | "complete" | "restart" | null;
 
 type Props = {
   scenario: ScenarioDefinition;
   coach: CoachProfile;
+  /** The student's first name, for the coach's scripted lines; null when unknown. */
+  firstName: string | null;
   initial: SessionSnapshot;
   coachEnabled: boolean;
   voiceEnabled: boolean;
@@ -44,7 +53,7 @@ type Props = {
  * Client view of one lesson session. It renders whatever state the server confirmed and only
  * *requests* transitions; it never decides on its own that a step (or the lesson) is complete.
  */
-export function LessonExperience({ scenario, coach: initialCoach, initial, coachEnabled, voiceEnabled, realtimeEnabled, courseUrl, relaunchUrl }: Props) {
+export function LessonExperience({ scenario, coach: initialCoach, firstName, initial, coachEnabled, voiceEnabled, realtimeEnabled, courseUrl, relaunchUrl }: Props) {
   const [session, setSession] = useState(initial);
   const [coach, setCoach] = useState(initialCoach);
   const [pending, setPending] = useState<Pending>(null);
@@ -65,8 +74,14 @@ export function LessonExperience({ scenario, coach: initialCoach, initial, coach
   const [seenMessages, setSeenMessages] = useState(initial.messages.length);
   const dock = useRef<HTMLButtonElement>(null);
   const sheetBox = useSheetViewport(sheetOpen);
-  const audio = useCoachAudio(session.id);
-  const { stop: stopAudio } = audio;
+  const audio = useCoachAudio(session.id, coach.voice ?? "academy");
+  const { stop: stopAudio, unlock: unlockAudio, play: playAudio, prefetch: prefetchAudio } = audio;
+  const [voiceOn, toggleVoice] = useAutoVoice();
+  // Browsers only let the coach's voice start by itself once the student has tapped something on the page.
+  const interacted = useRef(false);
+  const spoken = useRef(new Set<string>());
+  const [personalizing, setPersonalizing] = useState(false);
+  const personalizeRequested = useRef<string | null>(null);
   const base = `/api/lessons/sessions/${session.id}`;
 
   const fail = useCallback((failure: unknown) => {
@@ -80,29 +95,119 @@ export function LessonExperience({ scenario, coach: initialCoach, initial, coach
     setError(failure instanceof Error ? failure.message : "Something went wrong. Please try again.");
   }, []);
 
-  const run = useCallback(async (kind: Exclude<Pending, null>, path: string, body?: unknown) => {
-    setPending(kind);
-    setError(null);
-    try {
-      const next = await lessonRequest(path, sessionSnapshotSchema, postJson(body ?? {}));
-      setSession(next);
-      setOffline(false);
-      return next;
-    } catch (failure) {
-      fail(failure);
-      return null;
-    } finally {
-      setPending(null);
-    }
-  }, [fail]);
+  // The last snapshot the server confirmed. The screen may run ahead of it (see `request`), and returns here if a step fails.
+  const confirmed = useRef(initial);
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const outstanding = useRef(0);
+  // Bumped when a step fails, so steps queued behind it are dropped instead of sent out of order.
+  const epoch = useRef(0);
 
-  const sendEvent = useCallback((type: ClientEvent) => run("event", `${base}/events`, { type }), [base, run]);
+  const applyConfirmed = useCallback((next: SessionSnapshot) => {
+    confirmed.current = next;
+    setSession(next);
+  }, []);
+
+  /**
+   * One lesson request. Steps the lesson already knows the result of (see `optimistic`) show at once; the server's
+   * answer then replaces them, and a failure puts the last confirmed state back. Requests go out one at a time in
+   * the order they were made, and the spinner only appears if the server is slow (a fast answer never flashes it).
+   */
+  const request = useCallback(<T,>(
+    kind: Exclude<Pending, null>, path: string, schema: z.ZodType<T>, body: unknown,
+    options: { optimistic?: (current: SessionSnapshot) => SessionSnapshot; snapshotOf: (result: T) => SessionSnapshot },
+  ): Promise<T | null> => {
+    unlockAudio();
+    interacted.current = true;
+    setError(null);
+    const mine = epoch.current;
+    outstanding.current += 1;
+    let spinner: ReturnType<typeof setTimeout> | undefined;
+    if (options.optimistic) {
+      setSession(options.optimistic);
+      spinner = setTimeout(() => setPending(kind), slowAfterMs);
+    } else {
+      setPending(kind);
+    }
+    const task = queue.current.then(async () => {
+      if (epoch.current !== mine) return null;
+      try {
+        const result = await lessonRequest(path, schema, postJson(body));
+        const next = options.snapshotOf(result);
+        confirmed.current = next;
+        // Later steps may already be on screen; their own answers will bring the screen up to date.
+        if (outstanding.current === 1) setSession(next);
+        setOffline(false);
+        return result;
+      } catch (failure) {
+        epoch.current += 1;
+        setSession(confirmed.current);
+        fail(failure);
+        return null;
+      }
+    }).finally(() => {
+      outstanding.current -= 1;
+      clearTimeout(spinner);
+      if (outstanding.current === 0) setPending(null);
+    });
+    queue.current = task;
+    return task;
+  }, [fail, unlockAudio]);
+
+  const run = useCallback((kind: Exclude<Pending, null>, path: string, body?: unknown, optimistic?: (current: SessionSnapshot) => SessionSnapshot) =>
+    request(kind, path, sessionSnapshotSchema, body ?? {}, { optimistic, snapshotOf: (result) => result }), [request]);
+
+  const sendEvent = useCallback((type: ClientEvent) => run("event", `${base}/events`, { type }, (current) => {
+    // A step is only skipped ahead when the lesson would allow it; practice must have been tried first.
+    const next = nextState(current.state, type);
+    if (!next || (type === "PRACTICE_FINISHED" && current.practice.length === 0)) return current;
+    return { ...current, state: next };
+  }), [base, run]);
+
+  /**
+   * Asks for the personalized explanation after the approved consequence is already on screen. Only the
+   * explanation and transcript are merged back, so a slow answer cannot undo a step the student moved to.
+   */
+  const personalize = useCallback(async () => {
+    if (personalizeRequested.current === session.id) return;
+    personalizeRequested.current = session.id;
+    setPersonalizing(true);
+    try {
+      const next = await lessonRequest(`${base}/explanation`, sessionSnapshotSchema, postJson({}));
+      confirmed.current = { ...confirmed.current, explanation: next.explanation, messages: next.messages };
+      setSession((current) => ({ ...current, explanation: next.explanation, messages: next.messages }));
+    } catch (failure) {
+      // The approved text stays on screen with a button to try again; only a lost login or session ends the lesson.
+      if (failure instanceof LessonRequestError && (failure.status === 401 || failure.code === "not-enrolled" || staleSession(failure))) fail(failure);
+    } finally {
+      personalizeRequested.current = null;
+      setPersonalizing(false);
+    }
+  }, [base, fail, session.id]);
+
+  async function decide(choiceId: string) {
+    const picked = resolveChoice(scenario, choiceId);
+    // The consequence is approved lesson text, so it is shown at once; the server confirms it a moment later.
+    const next = await run("decide", `${base}/decision`, { choiceId }, (current) => {
+      const state = nextState(current.state, "DECIDE");
+      if (!picked || !state || current.decision) return current;
+      return {
+        ...current, state,
+        decision: { choiceId, outcome: picked.outcome, decidedAt: new Date().toISOString() },
+        explanation: { text: picked.consequence.summary, source: "lesson" },
+      };
+    });
+    if (next && coachEnabled && next.explanation?.source !== "ai") void personalize();
+  }
+
+  function submitPlan(text: string) {
+    return request("plan", `${base}/plan`, planResponseSchema, { text }, { snapshotOf: (result) => result.session });
+  }
 
   // Recover the authoritative state after a network interruption (e.g. tunnel, Wi-Fi drop).
   useEffect(() => {
     async function refresh() {
       try {
-        setSession(await lessonRequest(base, sessionSnapshotSchema));
+        applyConfirmed(await lessonRequest(base, sessionSnapshotSchema));
         setOffline(false);
         setError(null);
       } catch (failure) {
@@ -116,7 +221,7 @@ export function LessonExperience({ scenario, coach: initialCoach, initial, coach
       window.removeEventListener("online", refresh);
       window.removeEventListener("offline", goOffline);
     };
-  }, [base, fail]);
+  }, [applyConfirmed, base, fail]);
 
   // Move focus and scroll to the new step so keyboard and screen-reader users follow the lesson.
   useEffect(() => {
@@ -126,6 +231,43 @@ export function LessonExperience({ scenario, coach: initialCoach, initial, coach
     window.scrollTo({ top: 0, behavior: "smooth" });
     stage.current?.querySelector<HTMLElement>("h1[tabindex='-1'], legend [tabindex='-1']")?.focus({ preventScroll: true });
   }, [stageKey, stopAudio]);
+
+  const speakOnce = useCallback((key: string, target: AudioTarget) => {
+    if (spoken.current.has(key)) return;
+    spoken.current.add(key);
+    if (!voiceEnabled || !voiceOn || onCall || !interacted.current) return;
+    void playAudio(target);
+  }, [voiceEnabled, voiceOn, onCall, playAudio]);
+
+  // The coach's scripted line for this step, spoken once per step (after the stage effect above has stopped older audio).
+  const cue = cueFor(scenario, session, firstName);
+  const cueId = cue?.id ?? null;
+  const cueText = cue?.text ?? null;
+  useEffect(() => {
+    if (cueId && cueText) speakOnce(`${session.id}:cue:${cueId}`, { cueId, text: cueText });
+  }, [cueId, cueText, session.id, speakOnce]);
+
+  // While the student reads this step, fetch the audio of the line they are likely to hear next, so it starts at once.
+  const nextCues = likelyNextCueIds(scenario, session).join(",");
+  useEffect(() => {
+    if (!voiceEnabled || !voiceOn || !interacted.current) return;
+    for (const id of nextCues ? nextCues.split(",") : []) {
+      const text = cueTextFor(scenario, id, firstName);
+      if (text) prefetchAudio({ cueId: id, text });
+    }
+  }, [nextCues, voiceEnabled, voiceOn, scenario, firstName, prefetchAudio]);
+
+  const explanation = session.explanation;
+  const explanationMessage = explanation?.source === "ai"
+    ? session.messages.find((message) => message.role === "coach" && message.text === explanation.text) : undefined;
+  useEffect(() => {
+    if (explanationMessage && stageKey === "CONSEQUENCE_EXPLANATION") speakOnce(`explanation:${explanationMessage.id}`, explanationMessage.id);
+  }, [explanationMessage, stageKey, speakOnce]);
+
+  const reflection = planReflection(session);
+  useEffect(() => {
+    if (reflection && session.state === "LEARNING_SUMMARY") speakOnce(`reflection:${reflection.id}`, reflection.id);
+  }, [reflection, session.state, speakOnce]);
 
   const messageCount = session.messages.length;
   const closeSheet = useCallback(() => {
@@ -235,7 +377,7 @@ export function LessonExperience({ scenario, coach: initialCoach, initial, coach
             <p className="absolute bottom-3 left-4 right-4 text-sm font-medium text-white sm:text-base">{scenario.briefing.trigger}</p>
           </div>
           <DecisionPanel scenario={scenario} busy={pending === "decide"} error={error}
-            onDecide={(choiceId) => void run("decide", `${base}/decision`, { choiceId })}
+            onDecide={(choiceId) => void decide(choiceId)}
             onWatchAgain={() => void sendEvent("WATCH_AGAIN")} />
         </div>
       );
@@ -246,7 +388,8 @@ export function LessonExperience({ scenario, coach: initialCoach, initial, coach
         <ConsequencePanel scenario={scenario} choice={choice} session={session} coach={coach}
           coachEnabled={coachEnabled} voiceEnabled={voiceEnabled}
           busy={pending !== null} error={pending === null ? error : null}
-          onRetryExplanation={() => void run("explanation", `${base}/explanation`)}
+          personalizing={personalizing}
+          onRetryExplanation={() => void personalize()}
           onTalk={talkToCoach}
           onListen={(messageId) => { audio.unlock(); void audio.play(messageId); }}
           onContinue={() => { setReplayDone(false); void sendEvent("CONTINUE_TO_REPLAY"); }} />
@@ -275,13 +418,22 @@ export function LessonExperience({ scenario, coach: initialCoach, initial, coach
     case "PRACTICE_CHECK":
       content = (
         <PracticePanel scenario={scenario} session={session} busy={pending !== null} error={error}
-          onTry={async (choiceId) => (await run("practice", `${base}/practice`, { choiceId })) !== null}
+          onTry={async (choiceId) => {
+            const tried = resolvePracticeChoice(scenario, choiceId);
+            // The outcome of a practice answer is fixed by the lesson, so its feedback shows at once.
+            const aheadOfServer = Boolean(tried) && session.practice.length < maxPracticeTries;
+            const sent = run("practice", `${base}/practice`, { choiceId }, (current) =>
+              aheadOfServer && tried ? { ...current, practice: [...current.practice, { choiceId, outcome: tried.choice.outcome, at: new Date().toISOString() }] } : current);
+            return aheadOfServer ? true : (await sent) !== null;
+          }}
           onContinue={() => void sendEvent("PRACTICE_FINISHED")} />
       );
       break;
     case "LEARNING_SUMMARY":
       content = choice && (
-        <SummaryPanel scenario={scenario} choice={choice} recap={buildRecap(scenario, session)} busy={pending !== null} error={error}
+        <SummaryPanel scenario={scenario} choice={choice} session={session} coach={coach} coachEnabled={coachEnabled} voiceEnabled={voiceEnabled}
+          recap={buildRecap(scenario, session)} busy={pending !== null} error={error}
+          audio={audio} onSubmitPlan={submitPlan}
           onReplay={() => { setReplayDone(false); void sendEvent("REPLAY_AGAIN"); }}
           onFinish={() => void run("complete", `${base}/complete`)} />
       );
@@ -329,7 +481,22 @@ export function LessonExperience({ scenario, coach: initialCoach, initial, coach
         </p>
       )}
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_23rem] xl:grid-cols-[minmax(0,1fr)_25rem]">
-        <div ref={stage} key={stageKey} className="drive-rise min-w-0">{content}</div>
+        <div className="grid min-w-0 gap-4">
+          {cue && (
+            <CoachCueCard cue={cue} coach={coach} status={audio.status} voiceEnabled={voiceEnabled} voiceOn={voiceOn}
+              onToggleVoice={toggleVoice}
+              invite={session.state === "LESSON_INTRODUCTION"}
+              onListen={() => { unlockAudio(); interacted.current = true; void playAudio({ cueId: cue.id, text: cue.text }); }}
+              onStop={stopAudio}>
+              {session.state === "LESSON_INTRODUCTION" && coachEnabled && (
+                <CoachCustomizer coach={coach} voiceEnabled={voiceEnabled} onChange={setCoach} onAuthError={setFatal}>
+                  <Button variant="outline" size="sm" className="min-h-10"><UserPen aria-hidden="true" /> {coach.custom ? "Edit your coach" : "Make it yours"}</Button>
+                </CoachCustomizer>
+              )}
+            </CoachCueCard>
+          )}
+          <div ref={stage} key={stageKey} className="drive-rise min-w-0">{content}</div>
+        </div>
         <div
           style={sheetBox ? ({ "--sheet-h": `${sheetBox.height}px`, "--sheet-bottom": `${sheetBox.bottom}px` } as CSSProperties) : undefined}
           className={cn(
@@ -338,7 +505,7 @@ export function LessonExperience({ scenario, coach: initialCoach, initial, coach
             sheetOpen ? "max-lg:translate-y-0" : "max-lg:invisible max-lg:translate-y-full",
           )}>
           <CoachPanel ref={coachPanel} coach={coach} session={session} coachEnabled={coachEnabled} voiceEnabled={voiceEnabled} realtimeEnabled={realtimeEnabled}
-            audio={audio} onSession={setSession} onAuthError={setFatal} onCoachChange={setCoach} onCallActive={setOnCall} onClose={closeSheet} />
+            audio={audio} practiceStage={practiceRound(scenario, session)} onSession={applyConfirmed} onAuthError={setFatal} onCoachChange={setCoach} onCallActive={setOnCall} onClose={closeSheet} />
         </div>
       </div>
       {sheetOpen && <div aria-hidden="true" onClick={closeSheet} className="fixed inset-0 z-[45] bg-black/60 lg:hidden" />}

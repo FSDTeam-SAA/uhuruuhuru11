@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { neon, type NeonQueryFunction } from "@neondatabase/serverless";
 import { envValue } from "./config";
 
@@ -77,6 +78,13 @@ const schema = [
     owner TEXT NOT NULL, choice_id TEXT NOT NULL, outcome TEXT NOT NULL, created_at TEXT NOT NULL
   )`,
   `CREATE INDEX IF NOT EXISTS lesson_practice_session ON lesson_practice (session_id, seq)`,
+  // The student's own one-sentence plan from the summary step; one per attempt, replaced if they rewrite it.
+  `CREATE TABLE IF NOT EXISTS lesson_plans (
+    session_id TEXT PRIMARY KEY REFERENCES lesson_sessions (id) ON DELETE CASCADE,
+    owner TEXT NOT NULL, text TEXT NOT NULL, reflection_id TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+  )`,
+  // Databases that created the table before the reply was tracked by id get the column here.
+  `ALTER TABLE lesson_plans ADD COLUMN IF NOT EXISTS reflection_id TEXT`,
   `CREATE TABLE IF NOT EXISTS launch_nonces (jti TEXT PRIMARY KEY, expires_at BIGINT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS drive_coaches (
     owner TEXT PRIMARY KEY, name TEXT NOT NULL, voice TEXT NOT NULL, avatar_id TEXT,
@@ -111,33 +119,99 @@ function ensureSchema() {
 }
 
 const camel = (key: string) => key.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase());
+const camelRows = (rows: Record<string, unknown>[]) => rows.map((row) => Object.fromEntries(Object.entries(row).map(([key, value]) => [camel(key), value])));
+
+/**
+ * How long one request spent waiting on each kind of slow thing. Lesson requests report this as a
+ * `Server-Timing` header so a slow action can be traced to the database, the AI or speech.
+ */
+export type TimingKind = "db" | "ai" | "tts";
+export type Timings = Record<TimingKind, { count: number; ms: number }>;
+
+export const timingStore = new AsyncLocalStorage<Timings>();
+
+export function newTimings(): Timings {
+  return { db: { count: 0, ms: 0 }, ai: { count: 0, ms: 0 }, tts: { count: 0, ms: 0 } };
+}
+
+/** Measures one wait (a database round trip, an AI call, a speech call) against the current request. */
+export async function timed<T>(kind: TimingKind, work: () => Promise<T>): Promise<T> {
+  const entry = timingStore.getStore()?.[kind];
+  const started = performance.now();
+  try {
+    return await work();
+  } finally {
+    if (entry) {
+      entry.count += 1;
+      entry.ms += performance.now() - started;
+    }
+  }
+}
 
 /** Runs one parameterized statement and returns rows with camelCase keys. */
 export async function query(text: string, params: unknown[] = []) {
   await ensureSchema();
-  const rows = await rawQuery()(text, params);
-  return rows.map((row) => Object.fromEntries(Object.entries(row).map(([key, value]) => [camel(key), value])));
+  return timed("db", async () => camelRows(await rawQuery()(text, params)));
 }
 
 export async function queryOne(text: string, params: unknown[] = []) {
   return (await query(text, params))[0] ?? null;
 }
 
+export type Statement = { text: string; params?: unknown[] };
+
+/**
+ * Runs several statements in order as ONE round trip to the database (a single HTTP request on Neon,
+ * where a round trip costs far more than the statements themselves). Returns one row list per statement.
+ * Statements never depend on each other's results, so callers put reads after the writes they must see.
+ */
+export async function batch(statements: Statement[]) {
+  await ensureSchema();
+  const run = rawQuery();
+  return timed("db", async () => {
+    const results: Record<string, unknown>[][] = neonSql && !testDatabase
+      ? await neonSql.transaction(statements.map((statement) => neonSql!.query(statement.text, statement.params ?? []))) as Record<string, unknown>[][]
+      : await statements.reduce<Promise<Record<string, unknown>[][]>>(
+        async (done, statement) => [...(await done), await run(statement.text, statement.params ?? [])], Promise.resolve([]));
+    return results.map(camelRows);
+  });
+}
+
+/**
+ * Fixed-window rate limit shared by every server instance, as one statement (the cleanup of old windows
+ * rides along). Returns the statement; its result has one row if the action is allowed and none if not.
+ */
+export function limitStatement(bucket: string, actor: string, limit: number, windowMs: number): Statement {
+  const slot = Math.floor(Date.now() / windowMs);
+  return {
+    text: `
+      WITH cleaned AS (DELETE FROM drive_limits WHERE bucket = $1::text AND slot < $5::bigint RETURNING 1)
+      INSERT INTO drive_limits (bucket, actor, slot, count) VALUES ($1::text, $2::text, $3::bigint, 1)
+      ON CONFLICT (bucket, actor, slot) DO UPDATE SET count = drive_limits.count + 1
+        WHERE drive_limits.count < $4::int
+      RETURNING count
+    `,
+    params: [bucket, actor, slot, limit, slot - 1],
+  };
+}
+
 /** Fixed-window rate limit shared by every server instance. */
 export async function allowAction(bucket: string, actor: string, limit: number, windowMs: number) {
-  const slot = Math.floor(Date.now() / windowMs);
-  await query("DELETE FROM drive_limits WHERE bucket = $1 AND slot < $2", [bucket, slot - 1]);
-  return Boolean(await queryOne(`
-    INSERT INTO drive_limits (bucket, actor, slot, count) VALUES ($1, $2, $3, 1)
-    ON CONFLICT (bucket, actor, slot) DO UPDATE SET count = drive_limits.count + 1
-      WHERE drive_limits.count < $4
-    RETURNING count
-  `, [bucket, actor, slot, limit]));
+  const { text, params } = limitStatement(bucket, actor, limit, windowMs);
+  return Boolean(await queryOne(text, params));
+}
+
+export function rememberStudentStatement(owner: string, name: string, email: string): Statement {
+  return {
+    text: `
+    INSERT INTO drive_students (owner, name, email) VALUES ($1, $2, $3)
+    ON CONFLICT (owner) DO UPDATE SET name = EXCLUDED.name, email = EXCLUDED.email
+  `,
+    params: [owner, name, email],
+  };
 }
 
 export async function rememberStudent(owner: string, name: string, email: string) {
-  await query(`
-    INSERT INTO drive_students (owner, name, email) VALUES ($1, $2, $3)
-    ON CONFLICT (owner) DO UPDATE SET name = EXCLUDED.name, email = EXCLUDED.email
-  `, [owner, name, email]);
+  const { text, params } = rememberStudentStatement(owner, name, email);
+  await query(text, params);
 }

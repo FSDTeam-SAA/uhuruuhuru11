@@ -33,7 +33,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import {
   coachTurnResponseSchema,
-  lessonRequest,
+  lessonStream,
   LessonRequestError,
   photoMarker,
   postJson,
@@ -50,6 +50,8 @@ import { maxRecordingSeconds, useVoiceRecorder } from "./use-voice-recorder";
 type Phase = "idle" | "processing";
 type Attachment = { blob: Blob; url: string; name: string };
 /** A photo the coach has already seen; follow-up questions send it again so the coach can keep looking. */
+/** A question on its way to the coach: shown in the chat at once, before the server has saved it. */
+type Sending = { text: string; via: "text" | "voice"; photo?: string };
 type PhotoInView = { blob: Blob; url: string; followUps: number };
 type Photo =
   | { kind: "new"; attachment: Attachment }
@@ -75,39 +77,50 @@ type CoachPanelProps = {
   onClose?: () => void;
   /** Shared with the rest of the lesson so only one coach reply plays at a time. */
   audio: ReturnType<typeof useCoachAudio>;
+  /** Which practice question the student is on, so quick questions fit it; unknown outside the lesson page. */
+  practiceStage?: PracticeStage | null;
 };
 
 /** After this many follow-up questions the photo is set aside, bounding repeated image cost. */
 const maxPhotoFollowUps = 8;
 
-const suggestions: Record<string, string[]> = {
-  LESSON_INTRODUCTION: [
-    "What will I learn in this lesson?",
-    "How does this work?",
-  ],
-  SCENARIO_PLAYING: ["What should I watch for?"],
-  AWAITING_STUDENT_DECISION: [
-    "What's happening in this situation?",
-    "Why does following distance matter?",
-  ],
-  CONSEQUENCE_EXPLANATION: [
-    "Why was my choice risky?",
-    "What would you have done?",
-  ],
-  AI_COACH_CONVERSATION: [
-    "How do I stay calm when someone tailgates?",
-    "What if they keep following me?",
-  ],
-  SAFER_REPLAY_PLAYING: ["What should I notice in this replay?"],
-  PRACTICE_CHECK: ["Can you help me think it through?"],
-  LEARNING_SUMMARY: ["Can you sum up the key lesson?"],
-  COMPLETED: ["What should I practice next?"],
-};
+type PracticeStage = "repeat" | "challenge" | "done";
+
+/**
+ * Quick questions for the student's current step. They follow what the student actually did: someone who
+ * chose the safer response is not offered "Why was my choice risky?".
+ */
+function suggestionsFor(state: SessionSnapshot["state"], outcome: "safer" | "risky" | null, round: PracticeStage | null): string[] {
+  switch (state) {
+    case "LESSON_INTRODUCTION":
+      return ["What will I learn in this lesson?", "How does this work?"];
+    case "SCENARIO_PLAYING":
+      return ["What should I watch for?"];
+    case "AWAITING_STUDENT_DECISION":
+      return ["What's happening in this situation?", "Why does following distance matter?"];
+    case "CONSEQUENCE_EXPLANATION":
+      return outcome === "safer"
+        ? ["What made that the right call?", "What if they keep following me?"]
+        : ["Why was my choice risky?", "What would you have done?"];
+    case "AI_COACH_CONVERSATION":
+      return outcome === "safer"
+        ? ["What if they keep following me?", "How do I stay calm when someone tailgates?"]
+        : ["How do I stay calm when someone tailgates?", "What if they keep following me?"];
+    case "SAFER_REPLAY_PLAYING":
+      return ["What should I notice in this replay?"];
+    case "PRACTICE_CHECK":
+      return round === "challenge" || round === "done" ? ["Help me think about the harder version"] : ["Can you help me think it through?"];
+    case "LEARNING_SUMMARY":
+      return ["Can you help me write my plan?", "Can you sum up the key lesson?"];
+    case "COMPLETED":
+      return ["What should I practice next?"];
+  }
+}
 
 /** Opening questions for the full-page coach: one about the student's current step, then general ones. */
-function starters(state: SessionSnapshot["state"]) {
+function starters(state: SessionSnapshot["state"], outcome: "safer" | "risky" | null, round: PracticeStage | null) {
   return [
-    ...(suggestions[state] ?? []).slice(0, 1),
+    ...suggestionsFor(state, outcome, round).slice(0, 1),
     "Why does road rage happen?",
     "How do I stay calm when someone tailgates me?",
     "What should I do if a driver keeps following me?",
@@ -249,6 +262,7 @@ export const CoachPanel = forwardRef<HTMLElement, CoachPanelProps>(
       onAuthError,
       onCoachChange,
       onCallActive,
+      practiceStage = null,
       onClose,
       audio,
     },
@@ -266,6 +280,9 @@ export const CoachPanel = forwardRef<HTMLElement, CoachPanelProps>(
     const [dragging, setDragging] = useState(false);
     /** Thumbnails for photos shared on this page; photos are never stored, so a reload shows only the label. */
     const [thumbnails, setThumbnails] = useState<Record<string, string>>({});
+    // The student's question is on screen the moment it is sent, and the coach's words appear as they are written.
+    const [sending, setSending] = useState<Sending | null>(null);
+    const [writing, setWriting] = useState("");
     const textBox = useRef<HTMLTextAreaElement>(null);
     const fileInput = useRef<HTMLInputElement>(null);
     const objectUrls = useRef(new Set<string>());
@@ -329,14 +346,18 @@ export const CoachPanel = forwardRef<HTMLElement, CoachPanelProps>(
       init: RequestInit,
       retry: () => void,
       photo: Photo = { kind: "none" },
+      question: Sending | null = null,
     ) {
       setPhase("processing");
       setError(null);
+      setSending(question && photo.kind === "new" ? { ...question, photo: photo.attachment.url } : question);
+      setWriting("");
       try {
-        const result = await lessonRequest(
+        const result = await lessonStream(
           `/api/lessons/sessions/${session.id}/coach`,
           coachTurnResponseSchema,
           init,
+          (piece) => setWriting((text) => text + piece),
         );
         if (photo.kind === "new") {
           // The coach has seen it now; keep it in view for follow-up questions and show it in the chat.
@@ -368,6 +389,8 @@ export const CoachPanel = forwardRef<HTMLElement, CoachPanelProps>(
         handleFailure(failure, retry);
       } finally {
         setPhase("idle");
+        setSending(null);
+        setWriting("");
       }
     }
 
@@ -376,14 +399,15 @@ export const CoachPanel = forwardRef<HTMLElement, CoachPanelProps>(
       void sendTurn(postJson({ retry: true }), askAgain);
     }
 
-    function sendForm(form: FormData, restore?: () => void, photo?: Photo) {
+    function sendForm(form: FormData, restore?: () => void, photo?: Photo, question?: Sending) {
       void sendTurn(
         { method: "POST", body: form },
         () => {
           restore?.();
-          sendForm(form, restore, photo);
+          sendForm(form, restore, photo, question);
         },
         photo,
+        question,
       );
     }
 
@@ -397,7 +421,7 @@ export const CoachPanel = forwardRef<HTMLElement, CoachPanelProps>(
       }
       const form = new FormData();
       form.set("audio", recording, "turn");
-      sendForm(form, undefined, withPhoto(form));
+      sendForm(form, undefined, withPhoto(form), { text: "", via: "voice" });
     }
 
     const recorder = useVoiceRecorder(sendAudio);
@@ -416,13 +440,14 @@ export const CoachPanel = forwardRef<HTMLElement, CoachPanelProps>(
       session.messages.length === 0 && captions.length === 0 && !callActive;
     const lastCaption = captions.at(-1);
     const list = useAutoScroll(
-      `${session.messages.length}:${phase}:${captions.length}:${lastCaption?.text.length ?? 0}`,
+      `${session.messages.length}:${phase}:${sending ? 1 : 0}:${writing.length}:${captions.length}:${lastCaption?.text.length ?? 0}`,
     );
     const { refreshContext } = call;
     // When the lesson moves on during a call (for example after a decision), the coach is told.
+    const stepKey = `${session.state}:${session.practice.length}:${session.plan ? "plan" : ""}`;
     useEffect(() => {
       void refreshContext();
-    }, [session.state, refreshContext]);
+    }, [stepKey, refreshContext]);
     const listening = recorder.state === "recording";
     const speaking =
       audio.status?.state === "playing" ||
@@ -459,7 +484,7 @@ export const CoachPanel = forwardRef<HTMLElement, CoachPanelProps>(
       audio.unlock();
       const form = new FormData();
       form.set("text", text);
-      sendForm(form);
+      sendForm(form, undefined, undefined, { text, via: "text" });
     }
 
     function submitText(event?: FormEvent) {
@@ -471,7 +496,7 @@ export const CoachPanel = forwardRef<HTMLElement, CoachPanelProps>(
       if (text) form.set("text", text);
       const photo = withPhoto(form);
       setDraft("");
-      sendForm(form, () => setDraft(text), photo);
+      sendForm(form, () => setDraft(text), photo, { text, via: "text" });
     }
 
     /**
@@ -775,7 +800,7 @@ export const CoachPanel = forwardRef<HTMLElement, CoachPanelProps>(
                 role="group"
                 aria-label="Ways to start"
               >
-                {starters(session.state).map((text) => (
+                {starters(session.state, session.decision?.outcome ?? null, practiceStage).map((text) => (
                   <button
                     key={text}
                     type="button"
@@ -976,12 +1001,24 @@ export const CoachPanel = forwardRef<HTMLElement, CoachPanelProps>(
               </li>
             );
           })}
+          {sending && (
+            <li className="drive-rise grid max-w-[92%] justify-self-end gap-1.5" aria-busy="true">
+              <span className="text-right text-xs font-semibold text-muted-foreground">
+                You
+                {sending.via === "voice" && <Mic aria-label="(spoken)" className="ml-1 inline size-3" />}
+              </span>
+              <div className={cn("grid gap-2 rounded-2xl rounded-br-sm bg-gold/15 px-4 py-3 leading-relaxed [overflow-wrap:anywhere]", page ? "text-base" : "text-sm")}>
+                {sending.photo && <SharedPhoto url={sending.photo} />}
+                <p className="whitespace-pre-wrap">{sending.text || "Transcribing…"}</p>
+              </div>
+            </li>
+          )}
           {phase === "processing" && (
             <li
               className="justify-self-start rounded-2xl rounded-bl-sm bg-surface-2 px-4 py-3"
-              aria-label={`${coach.name} is thinking`}
+              aria-label={`${coach.name} is ${writing ? "answering" : "thinking"}`}
             >
-              <Dots />
+              {writing ? <p className={cn("whitespace-pre-wrap leading-relaxed [overflow-wrap:anywhere]", page ? "text-base" : "text-sm")}>{writing}</p> : <Dots />}
             </li>
           )}
         </ol>
@@ -1421,7 +1458,7 @@ export const CoachPanel = forwardRef<HTMLElement, CoachPanelProps>(
           <div className="flex flex-wrap gap-1.5">
             {(session.messages.length === 0 && page) || callActive || listening
               ? []
-              : (suggestions[session.state] ?? []).map((text) => (
+              : suggestionsFor(session.state, session.decision?.outcome ?? null, practiceStage).map((text) => (
                   <button
                     key={text}
                     type="button"

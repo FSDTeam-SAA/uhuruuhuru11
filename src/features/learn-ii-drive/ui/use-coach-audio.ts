@@ -16,29 +16,40 @@ function silentClip() {
   return URL.createObjectURL(new Blob([buffer], { type: "audio/wav" }));
 }
 
+/** `messageId` is the saved message's id, or the cue id for a scripted coach line. */
 export type AudioStatus = { messageId: string; state: "loading" | "playing" | "failed" | "blocked" } | null;
 
+/** A saved coach message (by id), or a scripted line (by cue id, with its text so a changed line gets a new URL). */
+export type AudioTarget = string | { cueId: string; text: string };
+
+/** A short stable fingerprint, only used to version a URL so a changed line or voice is never served from cache. */
+function fingerprint(value: string) {
+  let hash = 5381;
+  for (const char of value) hash = ((hash << 5) + hash + char.charCodeAt(0)) | 0;
+  return (hash >>> 0).toString(36);
+}
+
 /**
- * Plays coach replies through one reusable <audio> element. Audio is fetched per message from the
- * server (text-to-speech), so a failed playback can always be retried without re-asking the AI.
+ * Plays coach replies through one reusable <audio> element whose source is the speech URL itself, so sound
+ * starts with the first bytes instead of after the whole file, and the browser caches scripted lines.
+ * Audio is made per message on the server, so a failed playback can always be retried without re-asking the AI.
+ * `voiceKey` changes when the student's coach voice does, so cached lines are never in the wrong voice.
  */
-export function useCoachAudio(sessionId: string) {
+export function useCoachAudio(sessionId: string, voiceKey = "") {
   const element = useRef<HTMLAudioElement | null>(null);
-  const objectUrl = useRef<string | null>(null);
-  const request = useRef<AbortController | null>(null);
+  const playing = useRef(false);
   const [status, setStatus] = useState<AudioStatus>(null);
 
-  const release = useCallback(() => {
-    request.current?.abort();
-    request.current = null;
-    if (objectUrl.current) URL.revokeObjectURL(objectUrl.current);
-    objectUrl.current = null;
-  }, []);
+  const speechUrl = useCallback((target: AudioTarget) => {
+    const base = `/api/lessons/sessions/${sessionId}/speech`;
+    return typeof target === "string"
+      ? `${base}?messageId=${encodeURIComponent(target)}`
+      : `${base}?cue=${encodeURIComponent(target.cueId)}&v=${fingerprint(`${voiceKey}|${target.text}`)}`;
+  }, [sessionId, voiceKey]);
 
   useEffect(() => () => {
     element.current?.pause();
-    release();
-  }, [release]);
+  }, []);
 
   const audio = useCallback(() => {
     element.current ??= new Audio();
@@ -48,47 +59,43 @@ export function useCoachAudio(sessionId: string) {
   /** Call synchronously inside a tap/click handler before any await. */
   const unlock = useCallback(() => {
     const player = audio();
-    if (objectUrl.current || !player.paused) return;
+    if (playing.current || !player.paused) return;
     const clip = silentClip();
     player.src = clip;
     void player.play().catch(() => undefined).finally(() => URL.revokeObjectURL(clip));
   }, [audio]);
 
   const stop = useCallback(() => {
-    audio().pause();
-    release();
-    setStatus(null);
-  }, [audio, release]);
-
-  const play = useCallback(async (messageId: string) => {
     const player = audio();
     player.pause();
-    release();
-    const controller = new AbortController();
-    request.current = controller;
+    playing.current = false;
+    setStatus(null);
+  }, [audio]);
+
+  /** Warms the browser cache with a line the student is likely to hear next (a low-priority request). */
+  const prefetch = useCallback((target: AudioTarget) => {
+    void fetch(speechUrl(target), { priority: "low" } as RequestInit).catch(() => undefined);
+  }, [speechUrl]);
+
+  const play = useCallback(async (target: AudioTarget) => {
+    const messageId = typeof target === "string" ? target : target.cueId;
+    const player = audio();
+    player.pause();
+    playing.current = true;
     setStatus({ messageId, state: "loading" });
+    player.onplaying = () => setStatus({ messageId, state: "playing" });
+    player.onended = () => { playing.current = false; setStatus(null); };
+    player.onerror = () => { playing.current = false; setStatus({ messageId, state: "failed" }); };
+    player.src = speechUrl(target);
     try {
-      const response = await fetch(`/api/lessons/sessions/${sessionId}/speech`, {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messageId }), signal: controller.signal, cache: "no-store",
-      });
-      if (!response.ok || !(response.headers.get("content-type") ?? "").startsWith("audio/")) throw new Error("audio");
-      const url = URL.createObjectURL(await response.blob());
-      if (controller.signal.aborted) { URL.revokeObjectURL(url); return; }
-      objectUrl.current = url;
-      player.src = url;
-      player.onended = () => setStatus(null);
-      player.onerror = () => setStatus({ messageId, state: "failed" });
-      try {
-        await player.play();
-        setStatus({ messageId, state: "playing" });
-      } catch {
-        setStatus({ messageId, state: "blocked" });
-      }
-    } catch {
-      if (!controller.signal.aborted) setStatus({ messageId, state: "failed" });
+      await player.play();
+    } catch (error) {
+      // A pause or a newer request interrupts this one on purpose; only real failures are reported.
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      playing.current = false;
+      setStatus({ messageId, state: error instanceof DOMException && error.name === "NotAllowedError" ? "blocked" : "failed" });
     }
-  }, [audio, release, sessionId]);
+  }, [audio, speechUrl]);
 
   /** Resumes a reply the browser refused to autoplay; must be called from a tap. */
   const resume = useCallback(async () => {
@@ -101,5 +108,5 @@ export function useCoachAudio(sessionId: string) {
     }
   }, [audio, status]);
 
-  return { status, play, stop, unlock, resume };
+  return { status, play, stop, unlock, resume, prefetch };
 }
