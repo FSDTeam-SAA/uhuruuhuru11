@@ -249,6 +249,27 @@
   color: transparent;
 }
 
+/*
+ * White letters with a gold outline, like "LEARN" and "DRIVE" on the logo. `paint-order` draws the stroke
+ * under the fill, so only the outer half of the stroke shows and the white letterforms keep their full weight.
+ */
+@utility gold-outline-text {
+  color: #fff;
+  -webkit-text-stroke: 0.09em var(--drive-gold);
+  paint-order: stroke fill;
+  text-shadow: 0 0 0.35em rgb(241 189 42 / 0.35), 0 0.06em 0.12em rgb(0 0 0 / 0.55);
+}
+
+/* Homepage cover: deep emerald at the centre, fading to near black at the card edges. */
+@utility hero-emerald {
+  background: radial-gradient(120% 85% at 50% 40%, #145a24 0%, #0b3a16 42%, #05190a 75%, #020603 100%);
+}
+
+/* Darkens the card edges over the blended photo so the emerald stays centred and text stays legible. */
+@utility hero-vignette {
+  background: radial-gradient(115% 90% at 50% 42%, transparent 45%, rgb(2 6 3 / 0.75) 100%);
+}
+
 @utility bg-gold-metal {
   background-image: linear-gradient(180deg, #ffe08a 0%, #f1bd2a 48%, #c98a0b 100%);
   color: var(--primary-foreground);

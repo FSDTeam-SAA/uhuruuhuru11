@@ -29,23 +29,30 @@ export default async function Home() {
         ? <NavLinks />
         : <Button asChild variant="outline" className="min-h-11"><DocumentLink href="/login">Sign in</DocumentLink></Button>
     }>
-      <section className="panel relative overflow-hidden border-gold/40">
-        <Image src="/images/learn-ii-drive-welcome.webp" alt="" fill priority sizes="100vw" className="object-cover opacity-30" />
-        <div className="absolute inset-0 bg-[radial-gradient(40rem_28rem_at_82%_45%,rgb(15_122_37_/_0.55),transparent_70%),linear-gradient(90deg,#030704_8%,rgb(3_7_4_/_0.78)_55%,rgb(3_7_4_/_0.35))]" />
-        <div className="relative grid items-center gap-6 px-6 py-10 sm:px-10 sm:py-14 lg:grid-cols-[1.15fr_0.85fr] lg:py-16">
-          <div className="order-2 grid gap-6 lg:order-1">
+      {/*
+        * Two designs share this markup (one h1, one logo download): below `lg` the centred emerald cover,
+        * from `lg` up the two-column cover with the sunset photo and the logo on the right.
+        */}
+      <section className="panel relative isolate overflow-hidden border-gold/50 lg:border-gold/40">
+        <div aria-hidden="true" className="hero-emerald absolute inset-0 lg:hidden" />
+        {/* Below `lg`, a luminosity blend turns the sunset photo into faint green hills and road lines over the emerald wash. */}
+        <Image src="/images/learn-ii-drive-welcome.webp" alt="" fill priority sizes="100vw" className="object-cover opacity-20 mix-blend-luminosity lg:opacity-30 lg:mix-blend-normal" />
+        <div aria-hidden="true" className="hero-vignette absolute inset-0 lg:hidden" />
+        <div aria-hidden="true" className="absolute inset-0 hidden bg-[radial-gradient(40rem_28rem_at_82%_45%,rgb(15_122_37_/_0.55),transparent_70%),linear-gradient(90deg,#030704_8%,rgb(3_7_4_/_0.78)_55%,rgb(3_7_4_/_0.35))] lg:block" />
+        <div className="relative grid gap-8 px-6 pb-10 pt-8 sm:px-10 sm:pb-14 sm:pt-10 lg:grid-cols-[1.15fr_0.85fr] lg:items-center lg:gap-6 lg:py-16">
+          <Logo height={360} priority className="h-60 w-auto justify-self-center drop-shadow-[0_0_40px_rgb(241_189_42_/_0.25)] sm:h-72 lg:order-2 lg:h-[26rem]" />
+          <div className="grid gap-6 md:justify-items-center md:text-center lg:order-1 lg:justify-items-stretch lg:text-left">
             <p className="eyebrow">Interactive driving education</p>
-            <h1 className="text-5xl font-black leading-[1.05] sm:text-6xl lg:text-7xl">Learn Better,<br /><span className="gold-text">Drive Better</span></h1>
-            <p className="max-w-lg text-lg leading-relaxed text-muted-foreground">Your personal AI coach. Real-world situations. Better decisions.</p>
-            <div className="flex flex-wrap gap-3">
+            <h1 className="text-[clamp(2.25rem,calc(15vw-0.75rem),3rem)] font-black leading-[1.08] max-lg:gold-outline-text sm:text-6xl lg:text-7xl lg:leading-[1.05]">
+              Learn Better,<br /> <span className="lg:gold-text">Drive Better</span>
+            </h1>
+            <p className="max-w-lg text-lg leading-relaxed text-muted-foreground md:max-w-2xl lg:max-w-lg">Your personal AI coach. Real-world situations. Better decisions.</p>
+            <div className="flex flex-wrap gap-3 md:justify-center lg:justify-start">
               <Button asChild className="min-h-12 px-7 text-base">
                 <DocumentLink href={canEnter ? "/learn/road-rage" : "/login?callbackUrl=%2Flearn%2Froad-rage"}>Start the Road Rage lesson <ArrowRight aria-hidden="true" /></DocumentLink>
               </Button>
               {course && !student && <Button asChild variant="outline" className="min-h-12 px-6"><a href={course}>Open from my course</a></Button>}
             </div>
-          </div>
-          <div className="order-1 grid justify-items-center lg:order-2">
-            <Logo height={360} priority className="h-56 w-auto drop-shadow-[0_0_40px_rgb(241_189_42_/_0.25)] sm:h-72 lg:h-[26rem]" />
           </div>
         </div>
       </section>
