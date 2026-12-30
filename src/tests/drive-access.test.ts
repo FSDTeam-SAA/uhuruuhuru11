@@ -1,6 +1,10 @@
 /** @jest-environment node */
+import { execFileSync } from "node:child_process";
 import { createHash, createHmac } from "node:crypto";
-import { validateReviewCredentials } from "@/features/auth/review";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { accountCode, validateReviewCredentials } from "@/features/auth/review";
 import { academyLinks, checkEnrollment, syncCompletion } from "@/features/learn-ii-drive/server/learnworlds";
 
 const school = "https://school.example";
@@ -41,6 +45,48 @@ test("review credentials are bound to an email, a hash, and a future expiry", ()
   expect(validateReviewCredentials(studentEmail, `review_${"b".repeat(48)}`)).toBeNull();
   setReviewAccount(new Date(Date.now() - 60_000).toISOString());
   expect(validateReviewCredentials(studentEmail, reviewCode)).toBeNull();
+});
+
+test("a driver's short code works however it is typed, and only for that driver", () => {
+  process.env.DRIVE_REVIEW_ACCOUNTS = JSON.stringify([{
+    name: "Test driver", email: studentEmail, expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    codeSha256: createHash("sha256").update("DRIVE7K2MX9QAR4TW").digest("hex"),
+  }]);
+  for (const typed of ["DRIVE-7K2M-X9QA-R4TW", "drive-7k2m-x9qa-r4tw", " drive 7k2m x9qa r4tw "]) {
+    expect(validateReviewCredentials(studentEmail, typed)?.name).toBe("Test driver");
+  }
+  expect(validateReviewCredentials(studentEmail, "DRIVE-7K2M-X9QA-R4TX")).toBeNull();
+  expect(validateReviewCredentials("other@example.test", "DRIVE-7K2M-X9QA-R4TW")).toBeNull();
+  // Ordinary passwords are not mistaken for codes, so academy sign-in still gets them unchanged.
+  expect(accountCode("driver-password-1")).toBeNull();
+});
+
+test("the account script makes logins the app accepts and keeps existing ones", () => {
+  const folder = mkdtempSync(join(tmpdir(), "drive-accounts-test-"));
+  const made: string[] = [];
+  const run = (csv: string, ...extra: string[]) => {
+    writeFileSync(join(folder, "drivers.csv"), csv);
+    const output = execFileSync(process.execPath, ["scripts/driver-accounts.mjs", join(folder, "drivers.csv"), ...extra], { encoding: "utf8" });
+    const [logins, accounts] = ["Codes for the drivers: ", "Value for DRIVE_REVIEW_ACCOUNTS: "].map((label) => output.split(label)[1].split("\n")[0]);
+    made.push(dirname(logins));
+    return { output, logins: readFileSync(logins, "utf8"), accounts, mode: statSync(logins).mode & 0o777 };
+  };
+  try {
+    const first = run(`name,email\n"Ann Lee",${studentEmail}\n`);
+    const code = first.logins.match(/DRIVE-\S+/)![0];
+    expect(first.mode).toBe(0o600);
+    expect(first.output).not.toContain(code);
+    process.env.DRIVE_REVIEW_ACCOUNTS = readFileSync(first.accounts, "utf8");
+    expect(process.env.DRIVE_REVIEW_ACCOUNTS).not.toContain(code);
+    expect(validateReviewCredentials(studentEmail, code)?.name).toBe("Ann Lee");
+
+    const second = run(`Ann Lee,${studentEmail}\nBo Ray,bo@example.test\n`, "--existing", first.accounts);
+    process.env.DRIVE_REVIEW_ACCOUNTS = readFileSync(second.accounts, "utf8");
+    expect(validateReviewCredentials(studentEmail, code)?.name).toBe("Ann Lee");
+    expect(validateReviewCredentials("bo@example.test", second.logins.match(/DRIVE-\S+/)![0])?.name).toBe("Bo Ray");
+  } finally {
+    for (const path of [folder, ...made]) rmSync(path, { recursive: true, force: true });
+  }
 });
 
 test("checkout and course destinations must belong to the configured HTTPS school", () => {

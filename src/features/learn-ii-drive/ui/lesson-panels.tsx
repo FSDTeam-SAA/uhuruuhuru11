@@ -562,7 +562,7 @@ export function SummaryPanel({ scenario, choice, session, coach, coachEnabled, v
 
 const syncCopy = {
   synced: { tone: "text-emerald", text: "Your progress has been sent to your course." },
-  not_configured: { tone: "text-muted-foreground", text: "Your completion is saved. Course progress sync isn't connected yet in this environment." },
+  not_configured: { tone: "text-muted-foreground", text: "Your completion is saved." },
   pending: { tone: "text-warning", text: "Your completion is saved. We're still updating your course." },
   failed: { tone: "text-warning", text: "Your completion is saved, but we couldn't update your course yet." },
 } as const;
@@ -581,7 +581,11 @@ export function CompletionPanel({ scenario, session, coachName, coachEnabled, co
   onRetrySync: () => void; onRestart: () => void; onTalk: () => void;
 }) {
   const completion = session.completion!;
-  const sync = syncCopy[completion.sync];
+  // Without an automatic connection to the course, the quiz there is what records the completion.
+  const viaQuiz = completion.sync === "not_configured" && courseUrl !== null;
+  const sync = viaQuiz
+    ? { tone: "text-gold-light", text: "Lesson saved. Return to your course and take the short quiz to record your completion." }
+    : syncCopy[completion.sync];
   const recap = buildRecap(scenario, session);
   return (
     <div className="grid justify-items-center gap-6 panel-green px-5 py-10 text-center sm:px-10">

@@ -86,22 +86,27 @@ const schema = [
   // Databases that created the table before the reply was tracked by id get the column here.
   `ALTER TABLE lesson_plans ADD COLUMN IF NOT EXISTS reflection_id TEXT`,
   `CREATE TABLE IF NOT EXISTS launch_nonces (jti TEXT PRIMARY KEY, expires_at BIGINT NOT NULL)`,
-  `CREATE TABLE IF NOT EXISTS drive_coaches (
-    owner TEXT PRIMARY KEY, name TEXT NOT NULL, voice TEXT NOT NULL, avatar_id TEXT,
-    consent_version TEXT NOT NULL, consent_at TEXT NOT NULL, state TEXT NOT NULL
-  )`,
   `CREATE TABLE IF NOT EXISTS lesson_live_calls (
     owner TEXT PRIMARY KEY, session_id TEXT NOT NULL, lease TEXT NOT NULL, call_id TEXT, expires_at BIGINT NOT NULL
   )`,
-  // A student's own voice coach. The picture is a small JPEG (base64 text, identical across drivers),
-  // kept only to show the coach and deleted with it; it is never sent to an AI provider.
+  // A student's own coach: a library coach (`preset`, no picture) or their photo. The picture is a small
+  // JPEG (base64 text, identical across drivers), kept only to show the coach and deleted with it.
   `CREATE TABLE IF NOT EXISTS drive_voice_coaches (
     owner TEXT PRIMARY KEY, name TEXT NOT NULL, voice TEXT NOT NULL, photo TEXT NOT NULL,
     consent_version TEXT NOT NULL, consent_at TEXT NOT NULL, updated_at TEXT NOT NULL
   )`,
-  `CREATE TABLE IF NOT EXISTS drive_live (
-    owner TEXT PRIMARY KEY, lease TEXT NOT NULL, provider_id TEXT, expires_at BIGINT NOT NULL
-  )`,
+  // The live, lip-synced version of the coach. `avatar_job` is the random name used at the provider; it
+  // also tells a finished creation whether the student has replaced the coach in the meantime.
+  `ALTER TABLE drive_voice_coaches
+    ADD COLUMN IF NOT EXISTS preset TEXT,
+    ADD COLUMN IF NOT EXISTS avatar_id TEXT,
+    ADD COLUMN IF NOT EXISTS avatar_state TEXT,
+    ADD COLUMN IF NOT EXISTS avatar_error TEXT,
+    ADD COLUMN IF NOT EXISTS avatar_job TEXT,
+    ADD COLUMN IF NOT EXISTS avatar_started_at TEXT,
+    ADD COLUMN IF NOT EXISTS avatar_seconds INTEGER`,
+  // Likenesses that must still be erased at the provider; a row stays until the provider confirms.
+  `CREATE TABLE IF NOT EXISTS drive_avatar_deletions (avatar_id TEXT PRIMARY KEY, requested_at TEXT NOT NULL)`,
 ];
 
 /** Creates the tables once per server instance; idempotent, so concurrent cold starts are safe. */

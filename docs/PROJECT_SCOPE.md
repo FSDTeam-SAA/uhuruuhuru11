@@ -34,6 +34,9 @@ Deliverables: working AI Coach demonstration; initial application foundation; de
 ## December 9 feature-flow direction
 The client's *Complete Feature Flow & System Orchestration* brief (December 9, 2026) sets the current milestone: one complete Road Rage lesson, a **designated** coach shown with an approved photograph, and natural two-way voice. It explicitly places real-time animated avatars, lip sync and photo-to-avatar generation outside the baseline, and leaves the LearnWorlds launch/progress mechanism, OpenAI account and voice provider pending confirmation. Student photo upload and LiveAvatar creation from the earlier prototype were removed accordingly (recoverable from git). Real-time two-way voice is delivered through OpenAI Realtime (WebRTC) with the designated coach shown as a photo; LiveAvatar is paused pending client direction. Rows below that conflict with this brief are superseded by it.
 
+## December 30 direction: animated photo coach (Phase 2)
+The client approved **Anam** as the avatar provider, which brings animation and lip sync back into scope and replaces LiveAvatar. Direction: up to 20 adult drivers, at most three animated calls at once, up to 10 minutes each; a photo coach made with consent, or a ready-made coach; the LearnWorlds Pro Trainer plan. When animation is unavailable the coach continues by voice with a still picture. Not included: automatic LearnWorlds sign-in or completion (needs a higher plan), an admin dashboard for this feature, new or taxi-specific lessons, and outfit styles. See [ANIMATED_COACH.md](ANIMATED_COACH.md) and [LEARNWORLDS_SETUP.md](LEARNWORLDS_SETUP.md). Where the December 9 brief conflicts, this direction applies.
+
 ## Requirement classification
 | Capability | Status / implementation boundary |
 |---|---|

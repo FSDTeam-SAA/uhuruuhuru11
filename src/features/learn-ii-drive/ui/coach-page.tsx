@@ -9,9 +9,11 @@ import { methodology, methodologyStep } from "../lesson-machine";
 import { getScenario, practiceRound } from "../scenarios";
 import type { CoachProfile } from "../server/coach-config";
 import { DocumentLink } from "../document-link";
+import { AvatarProgress } from "./avatar-progress";
 import { CoachCustomizer } from "./coach-customizer";
 import { CoachPanel } from "./coach-panel";
 import { StatusScreen } from "./status-screen";
+import { useAvatarProgress } from "./use-avatar-progress";
 import { useCoachAudio } from "./use-coach-audio";
 
 type Props = {
@@ -35,6 +37,7 @@ export function CoachPage({ coach: initialCoach, initial, lesson, coachEnabled, 
   const [coach, setCoach] = useState(initialCoach);
   const [fatal, setFatal] = useState<LessonRequestError | null>(null);
   const audio = useCoachAudio(session.id);
+  useAvatarProgress(coach, setCoach);
   const panel = useRef<HTMLElement>(null);
   const step = methodologyStep(session.state);
   const finished = session.state === "COMPLETED";
@@ -98,6 +101,7 @@ export function CoachPage({ coach: initialCoach, initial, lesson, coachEnabled, 
           <CoachCustomizer coach={coach} voiceEnabled={voiceEnabled} onChange={setCoach} onAuthError={setFatal}>
             <Button variant="outline" className="min-h-11 w-full"><UserPen aria-hidden="true" /> {coach.custom ? "Edit your coach" : "Create your own coach"}</Button>
           </CoachCustomizer>
+          {coach.avatar.status !== "ready" && <AvatarProgress coach={coach} />}
           <ul className="grid w-full gap-2 text-left">
             {abilities.map(({ icon: Icon, label, text }) => (
               <li key={label} className="flex gap-3 rounded-xl bg-background/50 p-3">

@@ -6,6 +6,7 @@ import {
   liveContextResponseSchema, livePhotoResponseSchema, liveStartResponseSchema, liveTurnResponseSchema,
   lessonRequest, LessonRequestError, photoMarker, postJson, type SessionSnapshot,
 } from "../contracts";
+import { avatarDelayMs, connectAvatar, type AvatarStatus, type LiveAvatar } from "./live-avatar";
 
 export type CallPhase = "idle" | "connecting" | "live";
 /** "hearing" means the student is talking right now; "listening" means the coach is waiting for them. */
@@ -19,6 +20,10 @@ export type CallStatus = {
   message: string | null;
   /** The browser refused to autoplay the coach's voice; a tap resumes it. */
   audioBlocked: boolean;
+  /** Whether the coach is shown as live video; anything but "live" means the still picture and the plain voice. */
+  avatar: AvatarStatus;
+  /** The coach's live video, for the page to place. Set only while it is live. */
+  video: HTMLVideoElement | null;
 };
 
 /** A spoken turn shown as a live caption until the server has saved it into the conversation. */
@@ -30,7 +35,7 @@ export type LiveTurn = {
   pending: boolean;
 };
 
-const idle: CallStatus = { phase: "idle", activity: "listening", muted: false, secondsLeft: 0, message: null, audioBlocked: false };
+const idle: CallStatus = { phase: "idle", activity: "listening", muted: false, secondsLeft: 0, message: null, audioBlocked: false, avatar: "off", video: null };
 /** A student turn whose transcript never arrives must not hold back the rest of the conversation. */
 const transcriptWaitMs = 8000;
 /**
@@ -43,6 +48,8 @@ const captionTickMs = 150;
 const disconnectGraceMs = 8000;
 /** Networks that block WebRTC (some school and office firewalls) never connect; say so instead of spinning. */
 const connectTimeoutMs = 15_000;
+/** How long the coach waits for its video before speaking first; after this it starts by voice. */
+const avatarWaitMs = 8000;
 
 const conversationItem = z.object({
   id: z.string(), type: z.string(), role: z.string().optional(),
@@ -86,6 +93,11 @@ type Call = {
   channel: RTCDataChannel;
   microphone?: MediaStream;
   audio: HTMLAudioElement;
+  /** Only when the coach can be animated. */
+  stage?: { context: AudioContext; video: HTMLVideoElement };
+  avatar?: LiveAvatar;
+  /** The current reply is heard through the animated coach, not directly. */
+  viaAvatar: boolean;
   lease?: string;
   expiresAt?: number;
   ended: boolean;
@@ -101,6 +113,8 @@ type Call = {
 
 type Options = {
   sessionId: string;
+  /** The coach has an animated version to show during the call. */
+  animated: boolean;
   onSession: (session: SessionSnapshot) => void;
   /** Called for errors that mean the whole lesson session is no longer usable (signed out, restarted). */
   onAuthError: (error: LessonRequestError) => void;
@@ -159,7 +173,7 @@ function isFinal(turn: Turn, now: number) {
  * page is hidden or the component unmounts. Each turn is shown as a live caption while it is
  * spoken and then saved through the server, strictly in the order it was spoken.
  */
-export function useRealtimeCall({ sessionId, onSession, onAuthError }: Options) {
+export function useRealtimeCall({ sessionId, animated, onSession, onAuthError }: Options) {
   const [status, setStatus] = useState<CallStatus>(idle);
   const [turns, setTurns] = useState<LiveTurn[]>([]);
   const current = useRef<Call | null>(null);
@@ -240,6 +254,9 @@ export function useRealtimeCall({ sessionId, onSession, onAuthError }: Options) 
     call.pc.close();
     call.audio.pause();
     call.audio.srcObject = null;
+    call.avatar?.close();
+    call.stage?.video.pause();
+    void call.stage?.context.close().catch(() => undefined);
     if (call.lease) {
       // keepalive lets the request finish while the page is closing.
       void fetch(`/api/lessons/sessions/${sessionId}/live`, {
@@ -316,6 +333,8 @@ export function useRealtimeCall({ sessionId, onSession, onAuthError }: Options) 
 
     switch (base.data.type) {
       case "input_audio_buffer.speech_started":
+        // The animated coach runs slightly behind, so it can still be talking after the reply was fully sent.
+        call.avatar?.interrupt();
         setStatus((value) => ({ ...value, activity: "hearing" }));
         break;
       case "input_audio_buffer.speech_stopped":
@@ -328,7 +347,16 @@ export function useRealtimeCall({ sessionId, onSession, onAuthError }: Options) 
       }
       case "response.output_item.added": {
         const parsed = responseItemEvent.safeParse(data);
-        if (parsed.success) addTurn(parsed.data.item, parsed.data.response_id);
+        if (!parsed.success) break;
+        addTurn(parsed.data.item, parsed.data.response_id);
+        // A reply can have a second part that arrives while the first is being spoken. Its audio follows on
+        // without a "started" event of its own, so it is timed from where the first part should end.
+        const added = find(parsed.data.item.id);
+        const speaking = forResponse(parsed.data.response_id).filter((turn) => turn !== added && turn.audio === "playing").at(-1);
+        if (added?.audio === "waiting" && speaking) {
+          added.audio = "playing";
+          added.audioStartedAt = Math.max(Date.now(), (speaking.audioStartedAt ?? 0) + (speaking.text.length / captionCharsPerSecond) * 1000);
+        }
         break;
       }
       case "conversation.item.input_audio_transcription.delta":
@@ -369,9 +397,13 @@ export function useRealtimeCall({ sessionId, onSession, onAuthError }: Options) 
         if (parsed.success) {
           for (const turn of forResponse(parsed.data.response_id)) {
             turn.audio = "playing";
-            turn.audioStartedAt = Date.now();
+            turn.audioStartedAt = Date.now() + (call.avatar?.ready() ? avatarDelayMs : 0);
           }
         }
+        // Each reply is heard one way from start to end: through the animated coach if it is ready, else directly.
+        call.viaAvatar = call.avatar?.ready() ?? false;
+        call.audio.muted = call.viaAvatar;
+        call.avatar?.replyStarted();
         setStatus((value) => ({ ...value, activity: "speaking" }));
         publish(call);
         break;
@@ -380,6 +412,8 @@ export function useRealtimeCall({ sessionId, onSession, onAuthError }: Options) 
       case "output_audio_buffer.cleared": {
         const parsed = audioBufferEvent.safeParse(data);
         const interrupted = base.data.type === "output_audio_buffer.cleared";
+        if (interrupted) call.avatar?.interrupt();
+        else call.avatar?.replyEnded();
         if (parsed.success) {
           const now = Date.now();
           for (const turn of forResponse(parsed.data.response_id)) {
@@ -435,18 +469,46 @@ export function useRealtimeCall({ sessionId, onSession, onAuthError }: Options) 
     audio.autoplay = true;
     audio.srcObject = remote;
     void audio.play().catch(() => undefined);
+    let stage: Call["stage"];
+    if (animated && typeof AudioWorkletNode !== "undefined") {
+      const video = document.createElement("video");
+      video.autoplay = true;
+      video.playsInline = true;
+      video.className = "size-full object-cover";
+      video.srcObject = new MediaStream();
+      void video.play().catch(() => undefined);
+      const context = new AudioContext();
+      void context.resume().catch(() => undefined);
+      stage = { context, video };
+    }
 
     const pc = new RTCPeerConnection();
     const channel = pc.createDataChannel("oai-events");
-    const call: Call = { pc, channel, audio, ended: false, turns: [], saves: Promise.resolve() };
+    const call: Call = { pc, channel, audio, stage, viaAvatar: false, ended: false, turns: [], saves: Promise.resolve() };
     current.current = call;
     shown.current = call;
     setTurns([]);
     setStatus({ ...idle, phase: "connecting" });
 
     // Every handler is attached before connecting, so no early event can be missed.
+    let voiceArrived: (track: MediaStreamTrack) => void = () => undefined;
+    const voice = new Promise<MediaStreamTrack>((resolve) => { voiceArrived = resolve; });
+    let avatarSettled: () => void = () => undefined;
+    const avatarReady = new Promise<void>((resolve) => { avatarSettled = resolve; });
+    if (!stage) avatarSettled();
+    function onAvatar(avatar: AvatarStatus) {
+      if (avatar !== "connecting") avatarSettled();
+      if (current.current !== call) return;
+      if (avatar !== "live" && avatar !== "connecting" && call.viaAvatar) {
+        // The video stopped mid-reply: carry on with the direct voice.
+        call.viaAvatar = false;
+        call.audio.muted = false;
+      }
+      setStatus((value) => ({ ...value, avatar, video: avatar === "live" ? stage?.video ?? null : null }));
+    }
     pc.ontrack = (event) => {
       remote.addTrack(event.track);
+      voiceArrived(event.track);
       audio.play().then(
         () => setStatus((value) => ({ ...value, audioBlocked: false })),
         () => setStatus((value) => ({ ...value, audioBlocked: true })),
@@ -458,9 +520,13 @@ export function useRealtimeCall({ sessionId, onSession, onAuthError }: Options) 
     channel.onopen = () => {
       if (current.current !== call) return;
       window.clearTimeout(call.connectTimer);
-      // Asks the coach to open the conversation, as the instructions describe.
-      channel.send(JSON.stringify({ type: "response.create" }));
-      setStatus((value) => ({ ...value, phase: "live", activity: "thinking" }));
+      const waited = new Promise<void>((resolve) => { window.setTimeout(resolve, avatarWaitMs); });
+      void Promise.race([avatarReady, waited]).then(() => {
+        if (current.current !== call || channel.readyState !== "open") return;
+        // Asks the coach to open the conversation, as the instructions describe.
+        channel.send(JSON.stringify({ type: "response.create" }));
+        setStatus((value) => ({ ...value, phase: "live", activity: "thinking" }));
+      });
     };
     channel.onclose = () => {
       if (current.current === call) end("The live call was disconnected. You can start it again.");
@@ -504,11 +570,12 @@ export function useRealtimeCall({ sessionId, onSession, onAuthError }: Options) 
         release(call);
         return;
       }
+      if (stage) call.avatar = connectAvatar({ sessionId, lease: ticket.lease, ...stage, voice, onStatus: onAvatar });
       await pc.setRemoteDescription({ type: "answer", sdp: ticket.sdp });
       const tick = () => {
         const left = Math.max(0, Math.round((ticket.expiresAt - Date.now()) / 1000));
         setStatus((value) => ({ ...value, secondsLeft: left }));
-        if (left <= 0) end("The live call time is up. You can start another call.");
+        if (left <= 0) end("This call reached its 10-minute limit. Your progress is saved, and you can start another call.");
       };
       call.timer = window.setInterval(tick, 1000);
       tick();
@@ -520,7 +587,7 @@ export function useRealtimeCall({ sessionId, onSession, onAuthError }: Options) 
       if (fatalError(failure)) latest.current.onAuthError(failure);
       setStatus({ ...idle, message: startMessage(failure) });
     }
-  }, [end, handleEvent, publish, release, sessionId]);
+  }, [animated, end, handleEvent, publish, release, sessionId]);
 
   const toggleMute = useCallback(() => {
     const track = current.current?.microphone?.getAudioTracks()[0];
@@ -531,7 +598,7 @@ export function useRealtimeCall({ sessionId, onSession, onAuthError }: Options) 
 
   const resumeAudio = useCallback(async () => {
     try {
-      await current.current?.audio.play();
+      await Promise.all([current.current?.audio.play(), current.current?.stage?.video.play()]);
       setStatus((value) => ({ ...value, audioBlocked: false }));
     } catch {
       setStatus((value) => ({ ...value, message: "Your browser blocked the coach's voice. Tap the button again." }));

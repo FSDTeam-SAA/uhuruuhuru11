@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import { Check, ImagePlus, LoaderCircle, Pause, Play, RotateCcw } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
@@ -7,13 +8,19 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
-import { coachVoiceSchema } from "../avatar-contracts";
+import { coachLibrary, libraryCoach } from "../coach-library";
 import {
-  coachPictureConsentVersion, coachProfileSchema, lessonRequest, LessonRequestError, maxCoachNameLength, type CoachProfile,
+  coachPictureConsentVersion, coachProfileSchema, coachVoiceSchema, lessonRequest, LessonRequestError, libraryCoachField, maxCoachNameLength,
+  type CoachProfile, type CoachVoice,
 } from "../contracts";
+import { AvatarProgress } from "./avatar-progress";
 import { normalizePhoto, PhotoError } from "./prepare-photo";
 
-type Voice = (typeof coachVoiceSchema.options)[number];
+type Voice = CoachVoice;
+/** Where the coach's look comes from. */
+type Source = "library" | "photo";
+
+const sources: Record<Source, string> = { library: "Choose a coach", photo: "Use my photo" };
 
 const voiceLabels: Record<Voice, { title: string; text: string }> = {
   male: { title: "Male voice", text: "Deep, calm and steady" },
@@ -83,14 +90,16 @@ function useVoiceSamples() {
 }
 
 /**
- * Lets the student make the coach their own: a picture, a name and a male or female voice. The
- * voice is used for spoken replies and live calls. The picture is converted on the device, cropped
- * square on the server and stored only to show the coach.
+ * Lets the student make the coach their own: a ready-made coach or their own photo, a name and a male
+ * or female voice. The voice is used for spoken replies and live calls. A photo is converted on the
+ * device and becomes an animated coach in the background, so the dialog stays open to show progress.
  */
 export function CoachCustomizer({ coach, voiceEnabled, onChange, onAuthError, children }: Props) {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState(coach.custom ? coach.name : "");
   const [voice, setVoice] = useState<Voice | null>(coach.voice);
+  const [source, setSource] = useState<Source>(coach.custom && !coach.preset ? "photo" : "library");
+  const [preset, setPreset] = useState(coach.custom ? coach.preset : null);
   const [picture, setPicture] = useState<{ blob: Blob; url: string } | null>(null);
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState<"picture" | "save" | "reset" | null>(null);
@@ -98,12 +107,16 @@ export function CoachCustomizer({ coach, voiceEnabled, onChange, onAuthError, ch
   const fileInput = useRef<HTMLInputElement>(null);
   const samples = useVoiceSamples();
   const nameId = useId();
+  /** The student's own photo from an earlier visit. */
+  const ownPhoto = coach.custom && !coach.preset ? coach.photo : null;
 
   useEffect(() => () => { if (picture) URL.revokeObjectURL(picture.url); }, [picture]);
 
   function reset(next: CoachProfile) {
     setName(next.custom ? next.name : "");
     setVoice(next.voice);
+    setSource(next.custom && !next.preset ? "photo" : "library");
+    setPreset(next.custom ? next.preset : null);
     setPicture(null);
     setConsent(false);
     setError(null);
@@ -122,7 +135,7 @@ export function CoachCustomizer({ coach, voiceEnabled, onChange, onAuthError, ch
     setBusy("picture");
     setError(null);
     try {
-      const { blob } = await normalizePhoto(file, { maxSide: 1600, quality: 0.9 });
+      const { blob } = await normalizePhoto(file, { maxSide: 2048, quality: 0.9 });
       setPicture({ blob, url: URL.createObjectURL(blob) });
       setConsent(false);
     } catch (failure) {
@@ -141,9 +154,19 @@ export function CoachCustomizer({ coach, voiceEnabled, onChange, onAuthError, ch
     setError(failure instanceof Error ? failure.message : "Something went wrong. Try again.");
   }
 
-  const hasPicture = picture !== null || coach.custom;
+  function chooseLibraryCoach(id: string) {
+    const chosen = libraryCoach(id);
+    if (!chosen) return;
+    const previous = libraryCoach(preset);
+    setPreset(id);
+    setVoice(chosen.voice);
+    // Suggest the coach's own name, but never replace one the student typed.
+    if (!name.trim() || name === previous?.name) setName(chosen.name);
+  }
+
+  const hasPicture = source === "library" ? preset !== null : picture !== null || ownPhoto !== null;
   const trimmed = name.trim();
-  const ready = trimmed.length > 0 && voice !== null && hasPicture && (picture === null || consent) && busy === null;
+  const ready = trimmed.length > 0 && voice !== null && hasPicture && (source === "library" || picture === null || consent) && busy === null;
 
   async function save(event: FormEvent) {
     event.preventDefault();
@@ -152,7 +175,9 @@ export function CoachCustomizer({ coach, voiceEnabled, onChange, onAuthError, ch
     const form = new FormData();
     form.set("name", trimmed);
     form.set("voice", voice);
-    if (picture) {
+    if (source === "library" && preset) {
+      if (preset !== coach.preset || !coach.custom) form.set(libraryCoachField, preset);
+    } else if (picture) {
       form.set("photo", picture.blob, "coach.jpg");
       form.set("consent", coachPictureConsentVersion);
     }
@@ -161,7 +186,8 @@ export function CoachCustomizer({ coach, voiceEnabled, onChange, onAuthError, ch
     try {
       const saved = await lessonRequest("/api/drive/coach-profile", coachProfileSchema, { method: "PUT", body: form });
       onChange(saved);
-      setOpen(false);
+      if (saved.avatar.status === "creating" || saved.avatar.status === "failed") reset(saved);
+      else setOpen(false);
     } catch (failure) {
       fail(failure);
     } finally {
@@ -170,7 +196,7 @@ export function CoachCustomizer({ coach, voiceEnabled, onChange, onAuthError, ch
   }
 
   async function switchToAcademyCoach() {
-    if (!window.confirm(`Remove ${coach.name} and go back to the academy coach? Your coach's picture will be deleted.`)) return;
+    if (!window.confirm(`Remove ${coach.name} and go back to the academy coach?${ownPhoto ? " Your photo and the animated coach made from it will be deleted." : ""}`)) return;
     samples.stop();
     setBusy("reset");
     setError(null);
@@ -184,19 +210,47 @@ export function CoachCustomizer({ coach, voiceEnabled, onChange, onAuthError, ch
     }
   }
 
-  const preview = picture?.url ?? (coach.custom ? coach.photo : null);
+  const preview = picture?.url ?? ownPhoto;
 
   return (
     <Dialog open={open} onOpenChange={toggle}>
       <DialogTrigger asChild>{children}</DialogTrigger>
-      <DialogContent className="max-h-[calc(100svh-2rem)] overflow-y-auto sm:max-w-md">
+      {/* The dialog is placed outside the page's own container, so it needs the theme itself. */}
+      <DialogContent className="drive-theme max-h-[calc(100svh-2rem)] overflow-y-auto text-foreground sm:max-w-md">
         <form onSubmit={save} className="grid gap-5" aria-busy={busy !== null}>
           <DialogHeader>
             <DialogTitle>{coach.custom ? "Your coach" : "Create your own coach"}</DialogTitle>
-            <DialogDescription>Choose a picture, a name and a voice. Your coach uses this voice for spoken replies and live calls.</DialogDescription>
+            <DialogDescription>Choose who you talk to, a name and a voice. Your coach uses this voice for spoken replies and live calls.</DialogDescription>
           </DialogHeader>
 
-          <div className="flex items-center gap-4">
+          {source === "photo" && !picture && <AvatarProgress coach={coach} />}
+
+          <div className="grid grid-cols-2 gap-1 rounded-xl bg-surface-2 p-1" role="group" aria-label="How to choose your coach">
+            {(Object.keys(sources) as Source[]).map((option) => (
+              <button key={option} type="button" aria-pressed={source === option} disabled={busy !== null} onClick={() => setSource(option)}
+                className={cn("min-h-11 cursor-pointer rounded-lg px-2 text-sm font-semibold transition-colors", source === option ? "bg-gold text-background" : "text-muted-foreground hover:text-foreground")}>
+                {sources[option]}
+              </button>
+            ))}
+          </div>
+
+          {source === "library" && (
+            <fieldset className="grid gap-2">
+              <legend className="sr-only">Ready-made coaches</legend>
+              <div className="grid grid-cols-3 gap-2">
+                {coachLibrary.map((option) => (
+                  <label key={option.id} className={cn("relative grid cursor-pointer gap-1.5 rounded-xl border p-1.5 text-center transition-colors has-focus-visible:ring-2 has-focus-visible:ring-gold", preset === option.id ? "border-gold bg-gold/10" : "border-border")}>
+                    <input type="radio" name="library-coach" value={option.id} checked={preset === option.id} onChange={() => chooseLibraryCoach(option.id)} className="sr-only" />
+                    <Image src={option.photo} alt="" width={160} height={160} className="aspect-square w-full rounded-lg object-cover" />
+                    <span className="text-sm font-semibold">{option.name}</span>
+                    {preset === option.id && <span className="absolute right-2.5 top-2.5 grid size-6 place-items-center rounded-full bg-gold text-background"><Check aria-hidden="true" className="size-4" /></span>}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          )}
+
+          {source === "photo" && <div className="flex items-center gap-4">
             <div className="relative grid size-24 shrink-0 place-items-center overflow-hidden rounded-full bg-surface-2 ring-2 ring-gold/50">
               {/* eslint-disable-next-line @next/next/no-img-element -- local preview or private picture */}
               {preview ? <img src={preview} alt="Your coach's picture" className="size-full object-cover" />
@@ -208,14 +262,14 @@ export function CoachCustomizer({ coach, voiceEnabled, onChange, onAuthError, ch
               <Button type="button" variant="outline" className="min-h-11 justify-self-start" disabled={busy !== null} onClick={() => fileInput.current?.click()}>
                 <ImagePlus aria-hidden="true" /> {preview ? "Change picture" : "Choose a picture"}
               </Button>
-              <p className="text-xs text-muted-foreground">Any photo or image (iPhone photos too). It&apos;s cropped to a circle around the face.</p>
+              <p className="text-xs text-muted-foreground">Best result: a sharp, front-facing photo of one adult, with the whole head and shoulders in view. iPhone photos work.</p>
             </div>
-          </div>
+          </div>}
 
-          {picture && (
+          {source === "photo" && picture && (
             <label className="flex items-start gap-3 rounded-lg border border-border p-3 text-sm leading-relaxed">
               <input type="checkbox" checked={consent} onChange={(event) => setConsent(event.currentTarget.checked)} className="mt-0.5 size-5 shrink-0 accent-primary" />
-              <span>I&apos;m allowed to use this picture (for example my own photo, or an image I have the rights to). It&apos;s stored only to show my coach and deleted if I remove the coach.</span>
+              <span>The person in this photo is 18 or older, and I&apos;m that person or have their permission. I agree that the photo is sent to Anam, the service that turns it into an animated AI coach. Only I can see this coach, and the photo is deleted here and at Anam if I remove it.</span>
             </label>
           )}
 
@@ -265,7 +319,7 @@ export function CoachCustomizer({ coach, voiceEnabled, onChange, onAuthError, ch
               {busy === "save" ? <><LoaderCircle aria-hidden="true" className="animate-spin" /> Saving…</> : coach.custom ? "Save changes" : "Create my coach"}
             </Button>
           </DialogFooter>
-          {!hasPicture && <p className="-mt-2 text-xs text-muted-foreground">Choose a picture, a name and a voice to create your coach.</p>}
+          {!hasPicture && <p className="-mt-2 text-xs text-muted-foreground">Choose {source === "library" ? "a coach" : "a photo"}, a name and a voice to continue.</p>}
         </form>
       </DialogContent>
     </Dialog>

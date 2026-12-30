@@ -41,7 +41,7 @@ export function LoginForm({ callbackUrl, reviewAvailable, enabled = true }: { ca
         <Input id="student-email" name="email" type="email" autoComplete="username" required maxLength={254} className="min-h-12" />
       </div>
       <div className="grid gap-2">
-        <Label htmlFor="student-password">{reviewAvailable ? "Password or review code" : "Password"}</Label>
+        <Label htmlFor="student-password">{reviewAvailable ? "Password or access code" : "Password"}</Label>
         <Input id="student-password" name="password" type="password" autoComplete="current-password" required maxLength={1024} className="min-h-12" />
       </div>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}

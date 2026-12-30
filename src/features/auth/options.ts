@@ -3,10 +3,10 @@ import CredentialsProvider from "next-auth/providers/credentials";
 import { z } from "zod";
 import { getApiUrl } from "@/lib/api-url";
 import { refreshAccessToken } from "@/features/auth/api/refresh-token.api";
-import { reviewIdentity, validateReviewCredentials } from "./review";
+import { accountCode, reviewIdentity, validateReviewCredentials } from "./review";
 import { verifyLaunchToken } from "@/features/learn-ii-drive/server/launch";
 import { consumeLaunchNonce } from "@/features/learn-ii-drive/server/lesson-store";
-import { driveStoreConfigured } from "@/features/learn-ii-drive/server/store";
+import { allowAction, driveStoreConfigured } from "@/features/learn-ii-drive/server/store";
 
 /** A launch session lasts one study sitting; afterwards the student relaunches from the course. */
 const launchSessionMs = 8 * 60 * 60 * 1000;
@@ -45,7 +45,9 @@ export const authOptions: NextAuthOptions = {
         const parsed = credentialsSchema.safeParse(credentials);
         if (!parsed.success) return null;
 
-        if (/^review_[a-f0-9]{48}$/.test(parsed.data.password)) {
+        if (accountCode(parsed.data.password)) {
+          // Slows down guessing. The email is what an attacker would hold fixed, so attempts are counted per email.
+          if (driveStoreConfigured() && !(await allowAction("code-sign-in", parsed.data.email.toLowerCase(), 20, 15 * 60_000))) return null;
           const review = validateReviewCredentials(parsed.data.email, parsed.data.password);
           if (review) {
             return {

@@ -5,6 +5,7 @@ import { reviewAccessConfigured } from "@/features/auth/review";
 import { DriveShell, Logo } from "@/features/learn-ii-drive/drive-shell";
 import { loginDisabled } from "@/features/learn-ii-drive/server/config";
 import { driveIdentity } from "@/features/learn-ii-drive/server/access";
+import { launchEnabled } from "@/features/learn-ii-drive/server/launch";
 import { academyLinks } from "@/features/learn-ii-drive/server/learnworlds";
 
 export const metadata = { title: "Sign in | LEARN II DRIVE" };
@@ -29,9 +30,9 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
         <div className="grid justify-items-center gap-3 text-center">
           <Logo height={132} priority className="drop-shadow-[0_0_30px_rgb(241_189_42_/_0.2)]" />
           <h1 className="text-3xl font-extrabold sm:text-4xl">Sign in to your lessons</h1>
-          <p className="text-muted-foreground">Use the email associated with your II Learn Academy account.</p>
+          <p className="text-muted-foreground">{reviewAvailable ? "Use the email and access code you received from II Learn Academy." : "Use the email associated with your II Learn Academy account."}</p>
         </div>
-        {(course ?? school) && (
+        {launchEnabled() && (course ?? school) && (
           <a href={course ?? school} className="flex min-h-14 items-center gap-3 panel-gold px-4 text-sm transition-colors hover:brightness-125">
             <GraduationCap aria-hidden="true" className="size-5 shrink-0 text-gold" />
             <span><span className="font-semibold">Enrolled in the course?</span> Open the lesson from your course page — no separate sign-in needed.</span>

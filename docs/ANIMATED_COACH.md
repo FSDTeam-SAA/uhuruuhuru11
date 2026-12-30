@@ -1,44 +1,60 @@
-# Live photo-avatar demo
+# Animated coach (Anam)
 
-> **Paused.** Live voice now ships through OpenAI Realtime in the coach panel (see `IMPLEMENTATION_PLAN.md`). This demo is untouched and switched off by its flags. Known issues found when reviewing it against the LiveAvatar docs: the male voice maps to `onyx`, which is not a valid OpenAI realtime voice (use `cedar`; `marin` for female); sandbox mode only supports LiveAvatar's stock avatar and ends sessions after about a minute, so custom photo avatars need paid mode; the docs list no transcript events for connector sessions; custom avatar creation is a paid add-on with 2 creations per slot per billing cycle and an alpha endpoint.
+During a live call the coach appears as video whose lips follow the voice. The coach is a ready-made one or is made from the driver's own photo. The client approved Anam on December 30, 2026.
 
-Page: `/learn/avatar` (optional `?lesson=<scenario id>`). It is not linked from the navigation yet.
+## How it works
+The live voice call (OpenAI Realtime) stays the backbone; the video is a layer on top.
 
-**Status: not tested against LiveAvatar.** The provider calls come from the earlier prototype (commit `3adae5a`); custom photo avatars and live sessions have never been run with real credentials.
+1. The call starts as before. The browser asks `POST /api/lessons/sessions/:id/live/avatar` for a two-minute Anam token.
+2. The browser converts the coach's voice to 24 kHz audio (`public/audio/pcm-worklet.js`) and sends it to Anam.
+3. Anam returns matching video and sound. The original voice is muted while the video plays.
+4. If the video is busy, fails or reaches its limit, the original voice is unmuted and the still picture is shown. **The call never drops.**
+
+The driver's own voice and shared photos are never sent to Anam. Anam receives the coach's voice and, for a photo coach, the uploaded photo under a random name.
+
+| Part | File |
+| --- | --- |
+| Anam requests (server only) | `src/features/learn-ii-drive/server/anam.ts` |
+| Saving, animating and erasing a coach | `src/features/learn-ii-drive/server/voice-coach.ts` |
+| Token for one call | `liveAvatar` in `src/features/learn-ii-drive/server/live-call.ts` |
+| Video in the browser | `src/features/learn-ii-drive/ui/live-avatar.ts`, `use-realtime-call.ts` |
+| Ready-made coaches | `src/features/learn-ii-drive/coach-library.ts`, pictures in `public/coach/library/` |
 
 ## Setup
-1. In LiveAvatar, store the OpenAI API key as a secret and create a context from the text below.
-2. Set the `LIVEAVATAR_*` variables listed in `example.env.local`. `LIVEAVATAR_LIVEKIT_ORIGIN` is the `wss://` origin returned for your sessions; any other origin is rejected.
-3. A custom avatar may require `LIVEAVATAR_SANDBOX=false`, which uses paid credits.
+Set `ANAM_API_KEY` on the server. Without it every coach is voice only. No other setting is needed, and changing plan needs no code change.
 
-## Context text for Road Rage
-Draft wording taken from `scenarios/road-rage.ts`, pending academy approval.
+| | Free (now) | Explorer, for the pilot |
+| --- | --- | --- |
+| Calls with video at once | 1 | 3 |
+| Longest video | 3 minutes, then voice | 10 minutes |
+| Included minutes a month | 30 | 250 |
+| Commercial use | No | Check Anam's current terms |
 
-```
-You are a calm, supportive driving coach for LEARN II DRIVE.
-Open by presenting this situation and asking the student what they would do:
-You are driving on a multi-lane highway. A vehicle behind you is following dangerously close and keeps closing the gap.
-Options:
-1. Brake suddenly to teach the driver a lesson. (Risky: they may not stop in time; it can provoke retaliation.)
-2. Accelerate beyond the speed limit. (Risky: less time to react; they may speed up to stay close.)
-3. Remain calm, increase space ahead, and let the driver pass when safe. (Safer.)
-4. Make an angry gesture toward the driver. (Risky: invites a confrontation and distracts you.)
-Wait for the student to answer out loud. Give feedback specific to the choice they made, then answer follow-up questions.
-Safer response: stay calm, keep a safe speed, increase space ahead, avoid eye contact or gestures, and let the other driver pass when safe. If a driver follows or threatens the student, they should not stop or confront them, and should contact emergency services when safe.
-Stay on driving safety. Do not give legal advice.
-```
+Plan figures were read on December 30, 2026. Check [Anam's pricing](https://anam.ai/pricing) before buying.
 
-## Add another lesson
-1. Add a scenario file in `scenarios/` and register it in `scenarios/index.ts`.
-2. Create a LiveAvatar context for it.
-3. Set `LIVEAVATAR_<SCENARIO_ID>_CONTEXT_ID` (hyphens become underscores).
+## Photo coaches
+- The driver confirms the person is 18 or older, that they may use the photo, and that it goes to Anam (consent version `coach-picture-v2`). Without that nothing is uploaded.
+- A coach made under the earlier consent stays voice only until the driver uploads a photo again.
+- Animation runs in the background; the driver can close the page. The coach works by voice meanwhile.
+- Replacing or removing the coach erases the old avatar and its photo at Anam. A failed erasure stays in the table `drive_avatar_deletions` and is retried after the next photo, library or remove action by any driver.
+- Limits per driver per day: 5 photo animations, 6 calls with video.
+- Anam is told to keep no recording and no transcript.
 
-The student's coach is reused. No avatar code changes.
+## Add a ready-made coach
+Pick a stock avatar in Anam, save a 640 px WebP picture in `public/coach/library/`, and add an entry to `coach-library.ts`.
 
-## Limits
-- One coach per student; 2 creations per student and 12 in total per day. The provider plan has its own lower cap.
-- Sessions last up to 3 minutes; 5 per student and 36 in total per hour.
-- The live conversation does not record the decision or progress of the main lesson.
-- The coach does not know the name the student typed; the context text is the same for everyone.
-- With `DRIVE_LOGIN_DISABLED=true`, anyone with the link can spend credits. Turn sign-in on before sharing widely.
-- `docs/PROJECT_SCOPE.md` still excludes avatar and lip sync (9 December brief). Update it once the client confirms scope.
+## Checked on December 30, 2026
+Real OpenAI and Anam calls in headless Chrome against a production build, at 1440×900 and 390×844, on the free plan with a recorded voice as the microphone:
+- The coach talks with moving lips. The synced voice runs about 1 second behind the original.
+- Interrupting silences the coach within about 0.6 seconds, and follow-up questions are answered and saved in order.
+- A second call at the same time shows the "in use" notice and continues by voice.
+- After the free plan's 3 minutes the video ends and the call continues by voice.
+- A picture without a person was refused by Anam and explained to the driver in about 10 seconds.
+- No Anam session stays open after a call.
+
+Anam sometimes reported "Congestion detected" and lowered the video quality; judge the picture on a real phone and network.
+
+## Still to check
+- **iPhone Safari.** Anam's documentation names only Chromium and Firefox browsers.
+- A real photo upload from start to finish, with its timing.
+- Three calls at once, which needs the Explorer plan.

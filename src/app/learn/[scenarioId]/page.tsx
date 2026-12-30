@@ -49,7 +49,7 @@ export default async function LessonPage({ params }: { params: Promise<{ scenari
       coachEnabled={coachEnabled()}
       voiceEnabled={voiceEnabled()}
       realtimeEnabled={realtimeEnabled()}
-      courseUrl={student.review ? null : course ?? null}
+      courseUrl={course ?? null}
       relaunchUrl={student.launch && course ? course : `/login?callbackUrl=${encodeURIComponent(`/learn/${scenario.id}`)}`}
     />
   );

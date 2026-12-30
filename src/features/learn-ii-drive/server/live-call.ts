@@ -3,6 +3,7 @@ import { z } from "zod";
 import { coachAvailableIn } from "../lesson-machine";
 import type { DriveStudent } from "./access";
 import { liveAnnouncement, liveInstructions } from "./coach-engine";
+import { issueAvatarToken } from "./anam";
 import { aiModels, realtimeEnabled } from "./config";
 import { DriveError } from "./http";
 import { prepareImage } from "./images";
@@ -11,10 +12,10 @@ import { coachContext, limit, loadOrThrow } from "./orchestrator";
 import { ProviderError } from "./openai";
 import { createRealtimeCall, realtimeSession } from "./realtime";
 import { query, queryOne } from "./store";
-import { voicesOf } from "./voice-coach";
+import { avatarIdOf, coachColumns, parseStoredCoach, voicesOf } from "./voice-coach";
 
 /** A call is cut by the browser at this length; the lease expires with it, so credit use is bounded. */
-export const liveCallSeconds = 300;
+export const liveCallSeconds = 600;
 /** Finishing words may arrive just after the timer ends the call. */
 const turnGraceMs = 30_000;
 const hour = 3600_000;
@@ -83,6 +84,23 @@ export async function startLiveCall(student: DriveStudent, sessionId: string, of
         : "We couldn't start the live call. Try again, or use the microphone button.", "live-start-failed");
     }
     throw error;
+  }
+}
+
+/**
+ * A token for the lip-synced video of the coach in this call. Only the student who owns the open call
+ * gets one, and only for their own coach. Every refusal here leaves the voice call running.
+ */
+export async function liveAvatar(student: DriveStudent, sessionId: string, lease: string) {
+  await requireLease(student.owner, sessionId, lease);
+  const own = await queryOne(`SELECT ${coachColumns} FROM drive_voice_coaches WHERE owner = $1`, [student.owner]);
+  const avatarId = avatarIdOf(own ? parseStoredCoach(own) : null);
+  if (!avatarId) throw new DriveError(409, "This coach has no animated version.", "avatar-unavailable");
+  await limit("live-avatar", student.owner, 6, 24 * hour, "You've used today's animated calls. Your coach continues by voice.");
+  try {
+    return { sessionToken: await issueAvatarToken(avatarId) };
+  } catch {
+    throw new DriveError(502, "The animated coach isn't available right now. Your coach continues by voice.", "avatar-failed");
   }
 }
 

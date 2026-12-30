@@ -83,3 +83,18 @@ test("only lesson pages may request the microphone, and only when voice is confi
     jest.restoreAllMocks();
   }
 });
+
+test("the avatar service is reachable only from lesson pages, and only when it is configured", async () => {
+  jest.replaceProperty(process, "env", { ...process.env, NODE_ENV: "production", OPENAI_API_KEY: "sk-test", DRIVE_VOICE_ENABLED: "true", ANAM_API_KEY: "test-anam" });
+  try {
+    const policy = async (path: string) => (await proxy(new NextRequest(`https://app.example.com${path}`))).headers.get("Content-Security-Policy")!;
+    const lesson = await policy("/learn/road-rage");
+    for (const host of ["https://api.anam.ai", "https://connect.anam.ai", "wss://connect.anam.ai"]) expect(lesson).toContain(host);
+    expect(lesson).not.toContain("test-anam");
+    expect(await policy("/learn")).not.toContain("anam.ai");
+    process.env.ANAM_API_KEY = "";
+    expect(await policy("/learn/road-rage")).not.toContain("anam.ai");
+  } finally {
+    jest.restoreAllMocks();
+  }
+});

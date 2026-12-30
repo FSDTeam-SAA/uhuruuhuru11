@@ -1,6 +1,8 @@
 import { z } from "zod";
-import { coachVoiceSchema } from "./avatar-contracts";
 import { clientEvents, persistedStates } from "./lesson-machine";
+
+export const coachVoiceSchema = z.enum(["male", "female"]);
+export type CoachVoice = z.infer<typeof coachVoiceSchema>;
 
 export const coachMessageSchema = z.object({
   id: z.string(),
@@ -25,10 +27,27 @@ export const coachProfileSchema = z.object({
   custom: z.boolean(),
   /** The voice the student picked; null means the academy coach's configured voice. */
   voice: coachVoiceSchema.nullable(),
+  /** The ready-made library coach in use, if any. */
+  preset: z.string().nullable(),
+  /**
+   * Whether live calls can show this coach as lip-synced video. "off" means it was never set up (no
+   * provider, or a picture saved before the student agreed to it), so calls use the still picture.
+   */
+  avatar: z.object({
+    status: z.enum(["off", "creating", "ready", "failed"]),
+    /** When creation started, to show how long it is taking. */
+    startedAt: z.string().nullable(),
+    /** How long creation took, once ready. */
+    seconds: z.number().nullable(),
+    /** Written for the student: why it failed. */
+    message: z.string().nullable(),
+  }),
 });
 export type CoachProfile = z.infer<typeof coachProfileSchema>;
 /** Must be accepted when a student uploads a picture for their coach. */
-export const coachPictureConsentVersion = "coach-picture-v1";
+export const coachPictureConsentVersion = "coach-picture-v2";
+/** Sent instead of a photo when the student picks a coach from the library. */
+export const libraryCoachField = "preset";
 export const maxCoachNameLength = 40;
 
 export const syncStatusSchema = z.enum(["synced", "pending", "failed", "not_configured"]);
@@ -101,6 +120,7 @@ export const liveContextResponseSchema = z.object({
   /** One line telling the coach to react to a step change by voice; null when the step needs no reaction. */
   announce: z.string().nullable(),
 });
+export const liveAvatarResponseSchema = z.object({ sessionToken: z.string().min(1) });
 export const livePhotoResponseSchema = z.object({ image: z.string().startsWith("data:image/jpeg;base64,") });
 
 export class LessonRequestError extends Error {

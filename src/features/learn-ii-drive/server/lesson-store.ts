@@ -5,7 +5,7 @@ import { coachMessageSchema, syncStatusSchema } from "../contracts";
 import { maxPracticeTries, nextState, persistedStates, sourcesFor, type LessonEvent } from "../lesson-machine";
 import type { ScenarioChoice, ScenarioDefinition } from "../scenarios";
 import { batch, query, queryOne, type Statement } from "./store";
-import { parseStoredCoach, type StoredCoach } from "./voice-coach";
+import { coachColumns, parseStoredCoach, type StoredCoach } from "./voice-coach";
 
 const sessionRow = z.object({
   id: z.string(),
@@ -408,7 +408,7 @@ function readStatements(owner: string, target: Target): Statement[] {
     ) recent ORDER BY seq ASC`),
     forSession("SELECT choice_id, outcome, created_at AS at FROM lesson_practice WHERE session_id = {session} ORDER BY seq ASC"),
     forSession("SELECT text, reflection_id FROM lesson_plans WHERE session_id = {session}"),
-    { text: "SELECT name, voice, updated_at FROM drive_voice_coaches WHERE owner = $1", params: [owner] },
+    { text: `SELECT ${coachColumns} FROM drive_voice_coaches WHERE owner = $1`, params: [owner] },
   ];
 }
 

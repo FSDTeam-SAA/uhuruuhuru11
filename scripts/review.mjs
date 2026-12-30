@@ -56,7 +56,7 @@ try {
     await setTimeout(250);
     try {
       const response = await fetch(`${origin}/login`, { signal: AbortSignal.timeout(1000) });
-      if (response.ok && (await response.text()).includes("Password or review code")) {
+      if (response.ok && (await response.text()).includes("Password or access code")) {
         ready = true;
         break;
       }

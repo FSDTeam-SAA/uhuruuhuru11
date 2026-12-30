@@ -55,6 +55,8 @@ async function guarded(
     return await handler(student);
   } catch (error) {
     if (error instanceof DriveError) return driveJson({ error: error.message, code: error.code }, error.status);
+    // Name and code only: the message of a database or provider error can quote a student's words.
+    console.error("Lesson request failed", { path: new URL(request.url).pathname, method: request.method, name: error instanceof Error ? error.name : "unknown", code: error instanceof Error && "code" in error ? error.code : undefined });
     return driveJson({ error: "This action is temporarily unavailable. Try again in a moment." }, 503);
   }
 }

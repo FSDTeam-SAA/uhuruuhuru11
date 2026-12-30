@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { getToken } from "next-auth/jwt";
-import { liveKitOrigin } from "@/features/learn-ii-drive/livekit-origin";
 import { envValue, guestCookie, guestIdPattern, loginDisabled, voiceEnabled } from "@/features/learn-ii-drive/server/config";
 
 /** Interactive lesson pages are the only place the microphone may be requested. */
@@ -11,10 +10,9 @@ export async function proxy(request: NextRequest) {
   const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
   const isDev = process.env.NODE_ENV !== "production";
   const { pathname } = request.nextUrl;
-  const liveOrigin = pathname === "/learn/avatar" && envValue("LIVEAVATAR_API_KEY") ? liveKitOrigin() : undefined;
-  const microphone = Boolean(liveOrigin) || (lessonPage.test(pathname) && voiceEnabled());
-  // LiveKit signals over wss and validates the room over https on the same host.
-  const liveSources = liveOrigin ? [liveOrigin, liveOrigin.replace(/^wss:/, "https:")] : [];
+  const microphone = lessonPage.test(pathname) && voiceEnabled();
+  // The animated coach: the hosts Anam documents for its browser SDK, only where a live call can happen.
+  const liveSources = microphone && envValue("ANAM_API_KEY") ? ["https://api.anam.ai", "https://connect.anam.ai", "wss://connect.anam.ai"] : [];
   const apiOrigin = process.env.NEXT_PUBLIC_API_URL
     ? new URL(process.env.NEXT_PUBLIC_API_URL).origin
     : "";

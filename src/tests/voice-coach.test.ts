@@ -9,6 +9,8 @@ import { useTestDatabase } from "@/features/learn-ii-drive/server/store";
 import { coachFor, coachPicture, removeVoiceCoach, saveVoiceCoach } from "@/features/learn-ii-drive/server/voice-coach";
 
 let database: PGlite;
+/** Work the server does after answering; nothing is queued for a provider in these tests. */
+const later = (task: () => Promise<void>) => { void task(); };
 
 function student(id: string): DriveStudent {
   return { id, name: "Test Learner", email: `${id}@example.test`, image: "", role: "USER", owner: `backend:${id}` };
@@ -51,15 +53,15 @@ afterEach(async () => {
 describe("creating a coach", () => {
   test("the first save needs a picture and the student's permission to use it", async () => {
     const who = student("a");
-    await expect(saveVoiceCoach(await form({ name: "Coach Sam", voice: "male" }), who.owner)).rejects.toMatchObject({ code: "photo-required" });
-    await expect(saveVoiceCoach(await form({ name: "Coach Sam", voice: "male" }, await picture()), who.owner)).rejects.toMatchObject({ code: "consent-required" });
-    await expect(saveVoiceCoach(await form({ name: "", voice: "robot" }, await picture()), who.owner)).rejects.toMatchObject({ code: "invalid-request" });
+    await expect(saveVoiceCoach(await form({ name: "Coach Sam", voice: "male" }), who.owner, later)).rejects.toMatchObject({ code: "photo-required" });
+    await expect(saveVoiceCoach(await form({ name: "Coach Sam", voice: "male" }, await picture()), who.owner, later)).rejects.toMatchObject({ code: "consent-required" });
+    await expect(saveVoiceCoach(await form({ name: "", voice: "robot" }, await picture()), who.owner, later)).rejects.toMatchObject({ code: "invalid-request" });
     expect(await coachFor(who.owner)).toMatchObject({ custom: false, voice: null });
   });
 
   test("a saved coach has its name, voice and a square picture only its owner can load", async () => {
     const who = student("a");
-    const saved = await saveVoiceCoach(await form({ name: " Coach Sam ", voice: "male", consent: coachPictureConsentVersion }, await picture()), who.owner);
+    const saved = await saveVoiceCoach(await form({ name: " Coach Sam ", voice: "male", consent: coachPictureConsentVersion }, await picture()), who.owner, later);
     expect(saved).toMatchObject({ name: "Coach Sam", voice: "male", custom: true, photo: expect.stringMatching(/^\/api\/drive\/coach-profile\/photo\?v=\w+$/) });
     const stored = await coachPicture(who.owner);
     expect(await sharp(stored!).metadata()).toMatchObject({ format: "jpeg", width: 512, height: 512 });
@@ -68,15 +70,15 @@ describe("creating a coach", () => {
 
   test("changing the name or voice keeps the picture; removing the coach deletes it", async () => {
     const who = student("a");
-    const first = await saveVoiceCoach(await form({ name: "Coach Sam", voice: "male", consent: coachPictureConsentVersion }, await picture()), who.owner);
-    const renamed = await saveVoiceCoach(await form({ name: "Coach Alex", voice: "female" }), who.owner);
+    const first = await saveVoiceCoach(await form({ name: "Coach Sam", voice: "male", consent: coachPictureConsentVersion }, await picture()), who.owner, later);
+    const renamed = await saveVoiceCoach(await form({ name: "Coach Alex", voice: "female" }), who.owner, later);
     expect(renamed).toMatchObject({ name: "Coach Alex", voice: "female", custom: true });
     expect(renamed.photo).not.toBe(first.photo); // a new version, so browsers fetch the updated coach
     expect(await coachPicture(who.owner)).not.toBeNull();
 
-    await expect(removeVoiceCoach(who.owner)).resolves.toMatchObject({ custom: false });
+    await expect(removeVoiceCoach(who.owner, later)).resolves.toMatchObject({ custom: false });
     expect(await coachPicture(who.owner)).toBeNull();
-    await expect(removeVoiceCoach(who.owner)).resolves.toMatchObject({ custom: false });
+    await expect(removeVoiceCoach(who.owner, later)).resolves.toMatchObject({ custom: false });
   });
 });
 
@@ -84,7 +86,7 @@ describe("the chosen voice is used everywhere", () => {
   test("spoken replies and live calls use the student's voice, and the AI uses the coach's name", async () => {
     const who = student("a");
     const { id } = await openLesson(who, "road-rage");
-    await saveVoiceCoach(await form({ name: "Coach Sam", voice: "male", consent: coachPictureConsentVersion }, await picture()), who.owner);
+    await saveVoiceCoach(await form({ name: "Coach Sam", voice: "male", consent: coachPictureConsentVersion }, await picture()), who.owner, later);
 
     (global.fetch as jest.Mock).mockImplementation(async () => Response.json({ choices: [{ message: { content: "Stay calm." } }] }));
     const turn = await coachTurn(who, id, "Hi", "text");
@@ -104,7 +106,7 @@ describe("the chosen voice is used everywhere", () => {
   test("the female voice, and the academy voices for students without their own coach", async () => {
     const custom = student("a");
     const academy = student("b");
-    await saveVoiceCoach(await form({ name: "Coach Ana", voice: "female", consent: coachPictureConsentVersion }, await picture()), custom.owner);
+    await saveVoiceCoach(await form({ name: "Coach Ana", voice: "female", consent: coachPictureConsentVersion }, await picture()), custom.owner, later);
     (global.fetch as jest.Mock).mockImplementation(async () => new Response("v=0\r\nanswer\r\n", { status: 201, headers: { Location: "/v1/realtime/calls/rtc_1" } }));
 
     await startLiveCall(custom, (await openLesson(custom, "road-rage")).id, "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\n");

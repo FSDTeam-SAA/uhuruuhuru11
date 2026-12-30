@@ -14,13 +14,15 @@ const decodable = new Set(["jpeg", "png", "webp", "gif", "tiff", "heif"]);
 const unreadable = "That photo couldn't be read. Try a screenshot of it, or a JPEG or PNG copy.";
 
 /**
- * A coach picture: centred on the most interesting area (usually the face), cropped square and
- * stored small. Uses the same format checks as shared photos.
+ * A coach picture in two sizes: `picture` is centred on the most interesting area (usually the face),
+ * cropped square and stored small; `full` is the whole upright photo, used once to make the live
+ * coach and never stored here. Uses the same format checks as shared photos.
  */
 export async function prepareCoachPicture(file: Blob) {
   const dataUrl = await prepareImage(file, 2048);
-  const input = Buffer.from(dataUrl.slice(dataUrl.indexOf(",") + 1), "base64");
-  return sharp(input).resize(512, 512, { fit: "cover", position: sharp.strategy.attention }).jpeg({ quality: 85 }).toBuffer();
+  const full = Buffer.from(dataUrl.slice(dataUrl.indexOf(",") + 1), "base64");
+  const picture = await sharp(full).resize(512, 512, { fit: "cover", position: sharp.strategy.attention }).jpeg({ quality: 85 }).toBuffer();
+  return { picture, full };
 }
 
 /**

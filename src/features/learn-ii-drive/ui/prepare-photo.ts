@@ -155,14 +155,6 @@ export async function normalizePhoto(file: File, { maxSide = 1600, quality = 0.8
   }
 }
 
-/**
- * Shrinks a gallery photo before upload: phone originals can exceed the server's body limit.
- * Used for the coach portrait, which needs more detail than a photo shared in chat.
- */
-export async function preparePhoto(file: File): Promise<Blob> {
-  return (await normalizePhoto(file, { maxSide: 2560, quality: 0.9 })).blob;
-}
-
 /** The first image in a paste or drop, if any; files with no type are included because HEIC often has none. */
 export function imageFrom(items: DataTransfer | null): File | null {
   const files = Array.from(items?.files ?? []);

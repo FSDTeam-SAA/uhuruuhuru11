@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { coachVoiceSchema } from "@/features/learn-ii-drive/avatar-contracts";
+import { coachVoiceSchema } from "@/features/learn-ii-drive/contracts";
 import { voiceEnabled } from "@/features/learn-ii-drive/server/config";
 import { DriveError, driveRequest } from "@/features/learn-ii-drive/server/http";
 import { parseJson } from "@/features/learn-ii-drive/server/routes";

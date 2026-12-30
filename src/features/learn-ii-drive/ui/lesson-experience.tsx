@@ -23,6 +23,7 @@ import { LessonStepper } from "./lesson-stepper";
 import { ScenarioPlayer } from "./scenario-player";
 import { StatusScreen } from "./status-screen";
 import { DocumentLink } from "../document-link";
+import { useAvatarProgress } from "./use-avatar-progress";
 import { useCoachAudio, type AudioTarget } from "./use-coach-audio";
 import { useSheetViewport } from "./use-sheet-viewport";
 import { useAutoVoice } from "./use-voice-preference";
@@ -56,6 +57,7 @@ type Props = {
 export function LessonExperience({ scenario, coach: initialCoach, firstName, initial, coachEnabled, voiceEnabled, realtimeEnabled, courseUrl, relaunchUrl }: Props) {
   const [session, setSession] = useState(initial);
   const [coach, setCoach] = useState(initialCoach);
+  useAvatarProgress(coach, setCoach);
   const [pending, setPending] = useState<Pending>(null);
   const [error, setError] = useState<string | null>(null);
   const [fatal, setFatal] = useState<LessonRequestError | null>(null);
