@@ -44,13 +44,6 @@ export async function getSession(owner: string, id: string) {
   return sessionOrNull(await queryOne("SELECT * FROM lesson_sessions WHERE id = $1 AND owner = $2", [id, owner]));
 }
 
-export async function findActiveSession(owner: string, scenarioId: string) {
-  return sessionOrNull(await queryOne(
-    `SELECT * FROM lesson_sessions WHERE owner = $1 AND scenario_id = $2 AND ${liveSession}`,
-    [owner, scenarioId],
-  ));
-}
-
 /** The student's newest attempt that has not been set aside, finished or not. */
 export async function latestSession(owner: string, scenarioId: string) {
   return sessionOrNull(await queryOne(`
@@ -470,34 +463,6 @@ export async function toSnapshot(session: SessionRow): Promise<SessionSnapshot> 
   const { data } = await loadLesson(session.owner, session.id);
   if (!data) throw new Error("Lesson session disappeared while it was being read.");
   return snapshotOf(data);
-}
-
-export async function studentHistory(owner: string, scenarioId: string) {
-  return z.array(z.object({
-    id: z.string(), attempt: z.coerce.number(), state: z.enum(persistedStates),
-    completedAt: z.string().nullable(), outcome: z.enum(["safer", "risky"]).nullable(),
-    syncStatus: syncStatusSchema.nullable(),
-  })).parse(await query(`
-    SELECT s.id, s.attempt, s.state, s.completed_at, d.outcome, s.sync_status
-    FROM lesson_sessions s LEFT JOIN lesson_decisions d ON d.session_id = s.id
-    WHERE s.owner = $1 AND s.scenario_id = $2 AND s.abandoned_at IS NULL
-    ORDER BY s.created_at DESC LIMIT 20
-  `, [owner, scenarioId]));
-}
-
-export async function listStudentProgress() {
-  return z.array(z.object({
-    owner: z.string(), name: z.string(), email: z.string(),
-    attempts: z.coerce.number(), completed: z.coerce.number(), latest: z.string().nullable(), pendingSync: z.coerce.number(),
-  })).parse(await query(`
-    SELECT st.owner, st.name, st.email,
-      COUNT(s.id)::int AS attempts,
-      COUNT(s.completed_at)::int AS completed,
-      MAX(s.updated_at) AS latest,
-      COALESCE(SUM(CASE WHEN s.sync_status IN ('pending', 'failed') THEN 1 ELSE 0 END), 0)::int AS pending_sync
-    FROM drive_students st LEFT JOIN lesson_sessions s ON s.owner = st.owner AND s.abandoned_at IS NULL
-    GROUP BY st.owner ORDER BY latest DESC NULLS LAST, st.name LIMIT 200
-  `));
 }
 
 /** Single-use launch identifiers prevent a captured launch link from being replayed. */

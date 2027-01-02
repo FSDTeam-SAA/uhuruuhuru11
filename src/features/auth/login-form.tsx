@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
-export function LoginForm({ callbackUrl, reviewAvailable, enabled = true }: { callbackUrl: string; reviewAvailable: boolean; enabled?: boolean }) {
+export function LoginForm({ callbackUrl, reviewAvailable, enabled = true }: { callbackUrl: string | null; reviewAvailable: boolean; enabled?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -19,19 +19,23 @@ export function LoginForm({ callbackUrl, reviewAvailable, enabled = true }: { ca
     setError("");
     try {
       const result = await signIn("credentials", {
-        redirect: false, callbackUrl,
+        redirect: false,
         email: form.get("email"), password: form.get("password"),
       });
       if (!result?.ok || result.error) {
-        setError("Sign-in failed. Check your account details or contact the academy.");
+        setError(reviewAvailable
+          ? "That email and access code don't match. Check both, or ask the academy for a new code."
+          : "Sign-in failed. Check your account details or contact the academy.");
+        setBusy(false);
         return;
       }
-      window.location.assign(callbackUrl);
+      // The sign-in page knows who this is now and opens the right page for them.
+      window.location.assign(callbackUrl ? `/login?callbackUrl=${encodeURIComponent(callbackUrl)}` : "/login");
+      return;
     } catch {
       setError("Sign-in is temporarily unavailable. Try again.");
-    } finally {
-      setBusy(false);
     }
+    setBusy(false);
   }
 
   return (
@@ -44,7 +48,7 @@ export function LoginForm({ callbackUrl, reviewAvailable, enabled = true }: { ca
         <Label htmlFor="student-password">{reviewAvailable ? "Password or access code" : "Password"}</Label>
         <Input id="student-password" name="password" type="password" autoComplete="current-password" required maxLength={1024} className="min-h-12" />
       </div>
-      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      {error && <p role="alert" className="rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-sm">{error}</p>}
       <Button type="submit" disabled={busy || !enabled} aria-describedby={enabled ? undefined : "sign-in-unavailable"} className="min-h-12">
         {busy ? "Signing in…" : "Sign in"} <ArrowRight aria-hidden="true" />
       </Button>

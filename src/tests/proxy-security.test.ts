@@ -98,3 +98,29 @@ test("the avatar service is reachable only from lesson pages, and only when it i
     jest.restoreAllMocks();
   }
 });
+
+test("pages with the animated coach let Safari load its audio worklet; every other page stays strict", async () => {
+  jest.replaceProperty(process, "env", { ...process.env, NODE_ENV: "production", OPENAI_API_KEY: "sk-test", DRIVE_VOICE_ENABLED: "true", ANAM_API_KEY: "test-anam" });
+  try {
+    const policy = async (path: string) => (await proxy(new NextRequest(`https://app.example.com${path}`))).headers.get("Content-Security-Policy")!;
+    const lesson = await policy("/learn/road-rage");
+    expect(lesson).not.toContain("strict-dynamic");
+    expect(lesson).toMatch(/script-src 'self' 'nonce-[^']+';/);
+    expect(lesson).toContain("worker-src 'self' blob:");
+    for (const path of ["/", "/learn", "/login"]) expect(await policy(path)).toContain("'strict-dynamic'");
+    expect(await policy("/login")).not.toContain("worker-src");
+  } finally {
+    jest.restoreAllMocks();
+  }
+});
+
+test("the live site never hands out guest access, whatever the setting says", async () => {
+  jest.replaceProperty(process, "env", { ...process.env, DRIVE_LOGIN_DISABLED: "true", VERCEL_ENV: "preview" });
+  try {
+    expect((await proxy(new NextRequest("https://app.example.com/learn"))).headers.get("set-cookie")).toContain("drive_guest=");
+    process.env.VERCEL_ENV = "production";
+    expect((await proxy(new NextRequest("https://app.example.com/learn"))).headers.get("set-cookie")).toBeNull();
+  } finally {
+    jest.restoreAllMocks();
+  }
+});

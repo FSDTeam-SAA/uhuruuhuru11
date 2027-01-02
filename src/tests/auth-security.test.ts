@@ -126,3 +126,20 @@ test("a successful refresh clears a previous transient refresh error", async () 
   expect(result).toHaveProperty("accessToken", "fresh-access");
   expect(result.error).toBeUndefined();
 });
+
+test("an admin's role is read again on every check, and their sign-in lasts 12 hours", async () => {
+  const account = { name: "Academy", email: "admin@example.com", codeSha256: "a".repeat(64), expiresAt: new Date(Date.now() + 90 * 86_400_000).toISOString() };
+  const check = (signedInAt: number) => jwt({
+    token: { ...token, email: account.email, role: "ADMIN", reviewProof: account.codeSha256, signedInAt },
+  } as Parameters<typeof jwt>[0]);
+  const hour = 3_600_000;
+  process.env.NEXTAUTH_SECRET = "test-only";
+  process.env.DRIVE_REVIEW_ACCOUNTS = JSON.stringify([{ ...account, role: "ADMIN" }]);
+  expect(await check(Date.now() - 11 * hour)).toMatchObject({ role: "ADMIN", error: undefined });
+  expect(await check(Date.now() - 13 * hour)).toMatchObject({ error: "ReviewAccessExpired" });
+  // Demoted: still signed in as a driver, no longer an admin.
+  process.env.DRIVE_REVIEW_ACCOUNTS = JSON.stringify([account]);
+  expect(await check(Date.now() - 13 * hour)).toMatchObject({ role: "USER", error: undefined });
+  process.env.DRIVE_REVIEW_ACCOUNTS = "[]";
+  expect(await check(Date.now())).toMatchObject({ role: "USER", error: "ReviewAccessExpired" });
+});

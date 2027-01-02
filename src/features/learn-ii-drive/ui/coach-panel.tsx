@@ -15,6 +15,7 @@ import {
   RotateCcw,
   Send,
   Square,
+  Video,
   Volume2,
   VolumeX,
   X,
@@ -240,6 +241,8 @@ function avatarNotice(status: CallStatus, coachName: string) {
   switch (status.avatar) {
     case "busy":
       return `All animated coaches are in use right now, so ${coachName} is talking by voice. The lesson works the same.`;
+    case "limit":
+      return `Today's video calls are used up, so ${coachName} is talking by voice. Video is back tomorrow.`;
     case "ended":
       return `The video part of this call has ended. ${coachName} is still here by voice.`;
     case "failed":
@@ -476,6 +479,8 @@ export const CoachPanel = forwardRef<HTMLElement, CoachPanelProps>(
       !callActive &&
       !preparing &&
       (draft.trim().length > 0 || attachment !== null);
+
+    const hasVideo = coach.avatar.status === "ready";
 
     function startLive() {
       audio.stop();
@@ -1394,6 +1399,41 @@ export const CoachPanel = forwardRef<HTMLElement, CoachPanelProps>(
               </div>
             </div>
           ) : (
+            <div className="grid min-w-0 gap-2">
+            {realtimeEnabled && (
+              // The full coach page introduces the call where the live video will appear; the lesson panel has room for the button only.
+              <div className={cn("grid min-w-0 gap-3", variant === "page" && "grid-cols-[auto_minmax(0,1fr)] items-center rounded-xl border border-gold/40 bg-gold/10 p-3 sm:gap-x-4")}>
+                {variant === "page" && (
+                  <>
+                    <Image
+                      src={coach.photo}
+                      unoptimized={coach.custom}
+                      alt=""
+                      width={176}
+                      height={118}
+                      className="size-14 rounded-xl object-cover ring-2 ring-gold/60 sm:row-span-2 sm:h-[7.375rem] sm:w-44"
+                    />
+                    <div className="min-w-0 sm:self-end">
+                      <p className="font-semibold [overflow-wrap:anywhere]">
+                        {hasVideo ? `See and talk to ${coach.name}` : `Talk to ${coach.name}`}
+                      </p>
+                      <p className="text-sm text-muted-foreground">
+                        {hasVideo ? "Live video that speaks with you. Uses your microphone." : "A live voice call. Uses your microphone."}
+                      </p>
+                    </div>
+                  </>
+                )}
+                <Button
+                  type="button"
+                  className={cn("min-h-11 w-full min-w-0 rounded-xl", variant === "page" && "col-span-2 sm:col-span-1 sm:w-fit sm:self-start sm:px-6")}
+                  onClick={startLive}
+                  disabled={!coachEnabled || thinking}
+                >
+                  {hasVideo ? <Video aria-hidden="true" /> : <AudioLines aria-hidden="true" />}
+                  <span className="truncate">{hasVideo ? "Start video call" : "Start voice call"}{variant === "page" ? "" : ` with ${coach.name}`}</span>
+                </Button>
+              </div>
+            )}
             <form
               onSubmit={submitText}
               className="flex min-w-0 items-end gap-2"
@@ -1441,21 +1481,6 @@ export const CoachPanel = forwardRef<HTMLElement, CoachPanelProps>(
                 }
                 className="max-h-32 min-h-11 w-0 min-w-0 flex-1 resize-none rounded-xl border border-input bg-background px-3 py-3 text-base outline-none focus-visible:border-ring disabled:opacity-60 sm:text-sm"
               />
-              {realtimeEnabled && !canSend && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="size-11 shrink-0 rounded-xl border-emerald/60 text-emerald hover:text-emerald"
-                  size="icon"
-                  title={`Talk live with ${coach.name} — a real-time voice call`}
-                  onClick={startLive}
-                  disabled={!coachEnabled || thinking}
-                  aria-label={`Start a live voice call with ${coach.name}`}
-                >
-                  <AudioLines aria-hidden="true" />
-                  {/* <span className="text-sm">Talk live</span> */}
-                </Button>
-              )}
               {canSend ? (
                 <Button
                   type="submit"
@@ -1493,6 +1518,7 @@ export const CoachPanel = forwardRef<HTMLElement, CoachPanelProps>(
                 </Button>
               )}
             </form>
+            </div>
           )}
 
           <div className="flex flex-wrap gap-1.5">

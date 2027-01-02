@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { SessionSnapshot } from "../contracts";
 import { planReflection } from "../cues";
-import { buildRecap, practiceSummary, reflectionText, type Recap } from "../recap";
+import { buildRecap, practiceSummary, questionsAsked, reflectionText, type Recap } from "../recap";
 import { practiceRound, resolvePracticeChoice, saferChoice, type ScenarioChoice, type ScenarioDefinition } from "../scenarios";
 import type { CoachProfile } from "../server/coach-config";
 import { ScenarioPlayer } from "./scenario-player";
@@ -611,7 +611,7 @@ export function CompletionPanel({ scenario, session, coachName, coachEnabled, co
           <dl className="grid grid-cols-3 gap-2 sm:gap-3">
             <RecapTile label="Your first instinct" value={recap.first.outcome === "safer" ? "Safer choice" : "Risky choice"} tone={recap.first.outcome} />
             <RecapTile label="Practice" value={practiceSummary(recap)} tone={recap.saferOnTry || recap.challenge.saferOnTry ? "safer" : undefined} />
-            <RecapTile label="Coach questions" value={recap.coachQuestions === 0 ? "None asked" : String(recap.coachQuestions)} />
+            <RecapTile label="Coach questions" value={questionsAsked(session) === 0 ? "None asked" : String(questionsAsked(session))} />
           </dl>
           <p className="rounded-xl bg-background/50 p-4 text-sm leading-relaxed">{reflectionText[recap.reflection]}</p>
         </section>

@@ -5,7 +5,7 @@ import { liveAvatarResponseSchema, lessonRequest, LessonRequestError, postJson }
  * its audio is copied to Anam, which returns video and the same voice in sync. Everything here is an
  * extra on top of the call, so any failure only means the call carries on by voice.
  */
-export type AvatarStatus = "off" | "connecting" | "live" | "busy" | "ended" | "failed";
+export type AvatarStatus = "off" | "connecting" | "live" | "busy" | "limit" | "ended" | "failed";
 
 /** The synced voice is heard about this long after the original one (measured with a real call). */
 export const avatarDelayMs = 1000;
@@ -13,13 +13,18 @@ export const avatarDelayMs = 1000;
 const leadChunks = 5;
 /** The last words can still be in the network buffer when the reply is reported as finished. */
 const tailMs = 300;
+/** A reply whose voice hasn't reached the avatar by now never will: an iPhone can pause the audio path silently. */
+const firstSoundMs = 1500;
 /** How long after the last audio was sent the avatar can still be speaking. */
 const speakingTailMs = 2500;
 
 const busyCodes = new Set(["CLIENT_ERROR_CODE_MAX_CONCURRENT_SESSIONS_REACHED", "CLIENT_ERROR_CODE_SERVICE_BUSY"]);
 
 export type LiveAvatar = {
+  /** The coach can be heard through the video right now; otherwise a reply must use the direct voice. */
   ready: () => boolean;
+  /** Restarts video and audio the phone paused (a phone call, the lock screen); rejects if it needs a tap. */
+  resume: () => Promise<void>;
   /** A reply starts, ends normally, or is cut off by the student. */
   replyStarted: () => void;
   replyEnded: () => void;
@@ -44,6 +49,7 @@ export function connectAvatar({ sessionId, lease, context, video, voice, onStatu
   let sending = false;
   let lastSent = 0;
   let tail: number | undefined;
+  let soundCheck: number | undefined;
   let lead: ArrayBuffer[] = [];
   let disconnect = () => {};
   let input: { sendAudioChunk: (chunk: ArrayBuffer) => void; endSequence: () => void } | null = null;
@@ -55,12 +61,19 @@ export function connectAvatar({ sessionId, lease, context, video, voice, onStatu
     ready = false;
     sending = false;
     window.clearTimeout(tail);
+    window.clearTimeout(soundCheck);
     disconnect();
     video.srcObject = null;
     onStatus(status);
   }
 
+  const audible = () => ready && context.state === "running" && !video.paused;
+
   function send(chunk: ArrayBuffer) {
+    if (soundCheck !== undefined && new Int16Array(chunk).some((sample) => sample !== 0)) {
+      window.clearTimeout(soundCheck);
+      soundCheck = undefined;
+    }
     lastSent = Date.now();
     input?.sendAudioChunk(chunk);
   }
@@ -68,6 +81,8 @@ export function connectAvatar({ sessionId, lease, context, video, voice, onStatu
   function endReply() {
     window.clearTimeout(tail);
     tail = undefined;
+    window.clearTimeout(soundCheck);
+    soundCheck = undefined;
     if (!sending) return;
     sending = false;
     input?.endSequence();
@@ -116,23 +131,31 @@ export function connectAvatar({ sessionId, lease, context, video, voice, onStatu
       return;
     }
     video.srcObject = stream;
-    await video.play().catch(() => undefined);
+    await video.play().catch((error: unknown) => {
+      // Placing the video on the page interrupts this play and starts it again. A refusal is different:
+      // the video would stay silent, so the call keeps its direct voice.
+      if (error instanceof DOMException && error.name === "NotAllowedError") finish("failed");
+    });
   }
 
   onStatus("connecting");
   connect().catch((error: unknown) => {
     const code = error instanceof Error && "code" in error ? String(error.code) : "";
     if (!(error instanceof LessonRequestError)) console.warn("Animated coach unavailable", code || (error instanceof Error ? error.name : "unknown"));
-    finish(busyCodes.has(code) ? "busy" : "failed");
+    finish(error instanceof LessonRequestError && error.status === 429 ? "limit" : busyCodes.has(code) ? "busy" : "failed");
   });
 
   return {
-    ready: () => ready,
+    ready: audible,
+    async resume() {
+      if (ready) await Promise.all([context.resume(), video.play()]);
+    },
     replyStarted() {
-      if (!ready) return;
+      if (!audible()) return;
       safely(() => {
         endReply();
         sending = true;
+        soundCheck = window.setTimeout(() => finish("failed"), firstSoundMs);
         lead.forEach(send);
         lead = [];
       });

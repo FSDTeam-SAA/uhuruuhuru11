@@ -52,3 +52,8 @@ next-env.d.ts
 
 # Client conversations stay out of the repository
 /Fiverr*.pdf
+
+# Driver names, emails and access codes
+drivers.csv
+driver-logins.csv
+drive-accounts.json

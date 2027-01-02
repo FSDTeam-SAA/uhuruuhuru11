@@ -130,10 +130,15 @@ describe("animating a photo", () => {
     expect(avatar.message).toContain("still talks with you by voice");
   });
 
-  test("one student can start five animations a day", async () => {
+  test("a sixth photo in a day is refused and the working coach stays", async () => {
     const who = student("a");
-    for (let count = 0; count < 5; count += 1) await saveVoiceCoach(await photoForm(), who.owner, later);
-    expect(await saveVoiceCoach(await photoForm(), who.owner, later)).toMatchObject({ avatar: { status: "failed" } });
+    await saveVoiceCoach(await photoForm(), who.owner, later);
+    await runLater();
+    await database.query("UPDATE drive_limits SET count = 5 WHERE bucket = 'avatar-create' AND actor = $1", [who.owner]);
+    await expect(saveVoiceCoach(await photoForm(), who.owner, later)).rejects.toMatchObject({ status: 429, message: expect.stringContaining("hasn't changed") });
+    await runLater();
+    expect(await coachStatus(who.owner)).toMatchObject({ avatar: { status: "ready" } });
+    expect(sent("DELETE", "/v1/avatars")).toHaveLength(0);
   });
 
   test("a creation that never reported back is found later, or given up", async () => {

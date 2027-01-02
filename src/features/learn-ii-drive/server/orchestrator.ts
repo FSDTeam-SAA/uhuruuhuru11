@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { z } from "zod";
 import { photoMarker, type CoachMessage } from "../contracts";
 import { cueFor, cueText, planMessageText } from "../cues";
 import { coachAvailableIn, nextState, sourcesFor, type ClientEvent } from "../lesson-machine";
@@ -87,8 +88,8 @@ export async function openLesson(student: DriveStudent, scenarioId: string) {
 /** The lesson and the student's coach from one round trip, for the page that renders both. */
 export async function openLessonWithCoach(student: DriveStudent, scenarioId: string) {
   const scenario = scenarioOrThrow(scenarioId);
-  const { data } = await openActive(student.owner, scenario, [lessonOpened(student)]);
-  return { snapshot: snapshotOf(data!), coach: profileOf(data!.coach) };
+  const { writes, data } = await openActive(student.owner, scenario, [lessonOpened(student)]);
+  return { snapshot: snapshotOf(data!), coach: profileOf(data!.coach), autoVoice: z.boolean().nullable().parse(writes[0][0]?.autoVoice ?? null) };
 }
 
 /**
@@ -272,6 +273,8 @@ export async function retryCoachTurn(student: DriveStudent, sessionId: string, o
 /** What the browser may ask to hear: a saved coach message, or one scripted line of the lesson by id. */
 export type SpeechTarget = { messageId: string } | { cueId: string };
 
+const speechDayMessage = "The coach's voice has reached today's limit. You can still read every line.";
+
 const cacheControl = {
   // A scripted line never changes for a given text and voice (the URL carries a version of both).
   cue: "private, max-age=604800, immutable",
@@ -287,6 +290,7 @@ export async function speakMessage(student: DriveStudent, sessionId: string, tar
   if (!voiceEnabled()) throw new DriveError(503, "Spoken replies are not available.", "voice-unavailable");
   const { data, scenario, enforce } = await loadOrThrow(student, sessionId, [
     { bucket: "lesson-speech", actor: student.owner, count: 100, windowMs: 10 * 60_000, message: "Please wait a moment before replaying audio." },
+    { bucket: "lesson-speech-student-day", actor: student.owner, count: 1000, windowMs: 24 * 3600_000, message: speechDayMessage },
   ]);
   let text: string;
   if ("messageId" in target) {
@@ -307,6 +311,8 @@ export async function speakMessage(student: DriveStudent, sessionId: string, tar
   const key = createHash("sha256").update(`${voice}\n${speechStyle}\n${text}`).digest("hex");
   const known = isCue ? cachedClip(key) : null;
   if (known) return new Response(known.bytes, { headers: { ...headers, "Content-Type": known.type } });
+  // Counted only when speech is really made, so refused or repeated requests can't use up everyone's day.
+  await limit("lesson-speech-day", "all", 6000, 24 * 3600_000, speechDayMessage);
   try {
     const audio = await synthesize(text, voice, speechStyle);
     const type = audio.headers.get("content-type") ?? "audio/mpeg";

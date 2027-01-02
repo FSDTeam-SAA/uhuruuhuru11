@@ -25,6 +25,11 @@ export const driveIdentity = cache(async (): Promise<DriveStudent | null> => {
   return { ...session.user, owner: `${kind}:${session.user.id}` };
 });
 
+/** The academy's admin: sees every driver's results. Course launches and guests never are. */
+export function isAdmin(student: Pick<DriveStudent, "role" | "launch" | "guest">) {
+  return !student.guest && !student.launch && student.role.toUpperCase() === "ADMIN";
+}
+
 /** The first name only, for the coach to use in conversation; null for guests and anything that is not a plain name. */
 export function firstName(student: Pick<DriveStudent, "name" | "guest">) {
   if (student.guest) return null;

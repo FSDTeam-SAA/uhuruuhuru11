@@ -39,6 +39,7 @@ declare module "next-auth/jwt" {
     refreshToken: string;
     accessTokenExpires: number;
     reviewProof?: string;
+    signedInAt?: number;
     launch?: boolean;
     launchExpires?: number;
     error?: "RefreshAccessTokenError" | "ReviewAccessExpired" | "LaunchExpired";

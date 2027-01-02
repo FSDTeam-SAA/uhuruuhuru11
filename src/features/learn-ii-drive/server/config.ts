@@ -46,10 +46,11 @@ export const aiModels = {
 
 /**
  * Demo mode: no sign-in. Each browser gets its own anonymous student through the `drive_guest`
- * cookie, so progress is kept per browser. Turn off before real students use the app.
+ * cookie, so progress is kept per browser. Never on the live site, where it would let any visitor spend
+ * the academy's AI credit: Vercel sets VERCEL_ENV, so previews and local demos still work.
  */
 export function loginDisabled() {
-  return process.env.DRIVE_LOGIN_DISABLED === "true";
+  return process.env.DRIVE_LOGIN_DISABLED === "true" && process.env.VERCEL_ENV !== "production";
 }
 
 export const guestCookie = "drive_guest";

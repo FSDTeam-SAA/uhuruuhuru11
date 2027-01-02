@@ -18,9 +18,10 @@ jobs:
           cache: npm
       - run: npm install --global npm@10.9.7 --ignore-scripts
       - run: npm ci --ignore-scripts
-      - run: npm run security:audit
       - run: npm run security:signatures
       - run: npm run type-check
       - run: npm run lint
       - run: npm test -- --runInBand
       - run: npm run build
+      # Last, so a new advisory never hides a failing test.
+      - run: npm run security:audit

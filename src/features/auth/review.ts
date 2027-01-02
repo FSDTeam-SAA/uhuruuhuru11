@@ -15,28 +15,54 @@ export function accountCode(value: string) {
   return driverCode.test(compact) ? compact : null;
 }
 
-const accountsSchema = z.array(z.object({
+const accountSchema = z.object({
   email: z.string().email().transform((email) => email.toLowerCase()),
   name: z.string().trim().min(1).max(100),
   codeSha256: z.string().regex(/^[a-f0-9]{64}$/i),
   expiresAt: z.iso.datetime(),
-})).max(30);
+  /** ADMIN opens the academy's results page; everyone else is a driver. */
+  role: z.enum(["USER", "ADMIN"]).default("USER"),
+});
+export type NamedAccount = z.infer<typeof accountSchema>;
 
-function accounts() {
-  if (!process.env.DRIVE_REVIEW_ACCOUNTS || !process.env.NEXTAUTH_SECRET) return [];
+const maxAccounts = 30;
+let parsed: { raw: string; accounts: NamedAccount[] } | undefined;
+
+/** Entries are read one by one, so a mistake in one never locks out the others. Logs never name anyone. */
+function parseAccounts(raw: string) {
+  let entries: unknown;
   try {
-    return accountsSchema.parse(JSON.parse(process.env.DRIVE_REVIEW_ACCOUNTS));
+    entries = JSON.parse(raw);
   } catch {
+    entries = null;
+  }
+  if (!Array.isArray(entries)) {
+    console.error("DRIVE_REVIEW_ACCOUNTS is not a JSON list, so nobody can sign in with an access code.");
     return [];
   }
+  if (entries.length > maxAccounts) console.error(`DRIVE_REVIEW_ACCOUNTS has ${entries.length} entries; only the first ${maxAccounts} are used.`);
+  return entries.slice(0, maxAccounts).flatMap((entry, index) => {
+    const account = accountSchema.safeParse(entry);
+    if (account.success) return [account.data];
+    console.error(`DRIVE_REVIEW_ACCOUNTS entry ${index + 1} is not valid and was skipped.`, { fields: account.error.issues.map((issue) => issue.path.join(".")) });
+    return [];
+  });
+}
+
+/** Every named account, including expired ones. */
+export function namedAccounts() {
+  const raw = process.env.DRIVE_REVIEW_ACCOUNTS;
+  if (!raw || !process.env.NEXTAUTH_SECRET) return [];
+  if (parsed?.raw !== raw) parsed = { raw, accounts: parseAccounts(raw) };
+  return parsed.accounts;
 }
 
 export function reviewAccessConfigured() {
-  return accounts().some((account) => Date.parse(account.expiresAt) > Date.now());
+  return namedAccounts().some((account) => Date.parse(account.expiresAt) > Date.now());
 }
 
 export function reviewIdentity(email: string) {
-  const account = accounts().find((entry) => entry.email === email.toLowerCase());
+  const account = namedAccounts().find((entry) => entry.email === email.toLowerCase());
   return account && Date.parse(account.expiresAt) > Date.now() ? account : null;
 }
 

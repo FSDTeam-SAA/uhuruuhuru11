@@ -10,6 +10,8 @@ import { allowAction, driveStoreConfigured } from "@/features/learn-ii-drive/ser
 
 /** A launch session lasts one study sitting; afterwards the student relaunches from the course. */
 const launchSessionMs = 8 * 60 * 60 * 1000;
+/** An admin sees every driver's results, so their sign-in does not last for weeks. */
+const adminSessionMs = 12 * 60 * 60 * 1000;
 
 const credentialsSchema = z.object({
   email: z.string().trim().email().max(254),
@@ -55,7 +57,7 @@ export const authOptions: NextAuthOptions = {
               name: review.name,
               email: review.email,
               image: "",
-              role: "USER",
+              role: review.role,
               token: "",
               refreshToken: "",
               reviewProof: review.codeSha256,
@@ -134,7 +136,7 @@ export const authOptions: NextAuthOptions = {
           accessToken: user.token,
           refreshToken: user.refreshToken,
           accessTokenExpires: Date.now() + 60 * 60 * 1000, // Default 1 hour expiry
-          ...(user.reviewProof ? { reviewProof: user.reviewProof } : {}),
+          ...(user.reviewProof ? { reviewProof: user.reviewProof, signedInAt: Date.now() } : {}),
           ...(user.launch ? { launch: true, launchExpires: Date.now() + launchSessionMs } : {}),
         };
       }
@@ -145,10 +147,11 @@ export const authOptions: NextAuthOptions = {
 
       if (token.reviewProof) {
         const review = reviewIdentity(token.email);
-        return {
-          ...token,
-          error: review?.codeSha256 === token.reviewProof ? undefined : "ReviewAccessExpired",
-        };
+        // The role is read again each time, so removing admin access takes effect at once.
+        const role = review?.role ?? "USER";
+        const current = review?.codeSha256 === token.reviewProof
+          && (role !== "ADMIN" || Date.now() < (token.signedInAt ?? 0) + adminSessionMs);
+        return { ...token, role, error: current ? undefined : "ReviewAccessExpired" };
       }
 
       // Identity and permissions come only from the authenticated backend.

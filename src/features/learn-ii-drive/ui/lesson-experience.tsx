@@ -43,6 +43,8 @@ type Props = {
   /** The student's first name, for the coach's scripted lines; null when unknown. */
   firstName: string | null;
   initial: SessionSnapshot;
+  /** The saved choice for the coach speaking by itself; null until the student makes one. */
+  autoVoice: boolean | null;
   coachEnabled: boolean;
   voiceEnabled: boolean;
   realtimeEnabled: boolean;
@@ -54,7 +56,7 @@ type Props = {
  * Client view of one lesson session. It renders whatever state the server confirmed and only
  * *requests* transitions; it never decides on its own that a step (or the lesson) is complete.
  */
-export function LessonExperience({ scenario, coach: initialCoach, firstName, initial, coachEnabled, voiceEnabled, realtimeEnabled, courseUrl, relaunchUrl }: Props) {
+export function LessonExperience({ scenario, coach: initialCoach, firstName, initial, autoVoice, coachEnabled, voiceEnabled, realtimeEnabled, courseUrl, relaunchUrl }: Props) {
   const [session, setSession] = useState(initial);
   const [coach, setCoach] = useState(initialCoach);
   useAvatarProgress(coach, setCoach);
@@ -78,7 +80,7 @@ export function LessonExperience({ scenario, coach: initialCoach, firstName, ini
   const sheetBox = useSheetViewport(sheetOpen);
   const audio = useCoachAudio(session.id, coach.voice ?? "academy");
   const { stop: stopAudio, unlock: unlockAudio, play: playAudio, prefetch: prefetchAudio } = audio;
-  const [voiceOn, toggleVoice] = useAutoVoice();
+  const [voiceOn, toggleVoice] = useAutoVoice(autoVoice);
   // Browsers only let the coach's voice start by itself once the student has tapped something on the page.
   const interacted = useRef(false);
   const spoken = useRef(new Set<string>());

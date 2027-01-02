@@ -18,7 +18,13 @@ Each driver needs their own login, because it keeps their photo coach private to
 4. Send each driver their own code from `driver-logins.csv`. Codes look like `DRIVE-7K2M-X9QA-R4TW`; capitals and dashes don't matter.
 5. Keep `drive-accounts.json` somewhere private. To add a driver later, run the script with `--existing drive-accounts.json`, so nobody's code changes.
 
-The app accepts up to 30 accounts. Set `DRIVE_LOGIN_DISABLED=false`; otherwise everyone is an anonymous guest.
+**Admin login (the academy):** put the person in `admins.csv` the same way and run `node scripts/driver-accounts.mjs admins.csv --existing drive-accounts.json --admin`. They sign in on the same page and open **Results**. If they already have a login, this makes it an admin login and keeps their code. Anyone made an admin while signed in must sign out and in again. To end an admin's access, set their `expiresAt` to a past date instead of deleting them; a deleted admin who tried the lesson would be listed as a driver.
+
+**Lost code:** run `node scripts/driver-accounts.mjs --reset someone@example.com --existing drive-accounts.json`. Their progress and coach stay.
+
+After every change, set `DRIVE_REVIEW_ACCOUNTS` to the new `drive-accounts.json` and redeploy.
+
+The app accepts up to 30 accounts, admins included. On the live Vercel site sign-in is always required, so **create the accounts before deploying**. Elsewhere, set `DRIVE_LOGIN_DISABLED=false`; otherwise everyone is an anonymous guest.
 
 ## 2. Connect the app to the school
 | Setting | Value |

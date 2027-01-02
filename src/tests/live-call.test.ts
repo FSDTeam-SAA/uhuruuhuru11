@@ -92,14 +92,24 @@ describe("access and limits", () => {
     expect(global.fetch).not.toHaveBeenCalled();
   });
 
-  test("only one call at a time, and ending it allows the next", async () => {
+  test("a new call takes over from one the phone closed, and a refused start leaves the open call alone", async () => {
     const who = student("a");
     const sessionId = await openSession(who);
     const first = await startLiveCall(who, sessionId, offer);
-    await expect(startLiveCall(who, sessionId, offer)).rejects.toMatchObject({ status: 409, code: "live-call-active" });
-    await endLiveCall(who.owner, first.lease);
-    await endLiveCall(who.owner, first.lease); // repeating is harmless
-    await expect(startLiveCall(who, sessionId, offer)).resolves.toBeDefined();
+    let open = await startLiveCall(who, sessionId, offer);
+    await expect(liveContext(who, sessionId, first.lease)).rejects.toMatchObject({ code: "live-call-ended" });
+    await endLiveCall(who.owner, first.lease); // the closed tab reporting late changes nothing
+    await expect(liveContext(who, sessionId, open.lease)).resolves.toBeDefined();
+    for (let count = 0; count < 4; count += 1) open = await startLiveCall(who, sessionId, offer);
+    await expect(startLiveCall(who, sessionId, offer)).rejects.toMatchObject({ status: 429 });
+    await expect(liveContext(who, sessionId, open.lease)).resolves.toBeDefined();
+  });
+
+  test("the daily count of all calls survives the hourly checks", async () => {
+    for (const id of ["a", "b", "c"]) await startLiveCall(student(id), await openSession(student(id)), offer);
+    expect(await query("SELECT count FROM drive_limits WHERE bucket = 'live-call-day'")).toEqual([{ count: 3 }]);
+    await query("UPDATE drive_limits SET count = 200 WHERE bucket = 'live-call-day'");
+    await expect(startLiveCall(student("d"), await openSession(student("d")), offer)).rejects.toMatchObject({ status: 429, message: expect.stringContaining("Today's live calls") });
   });
 
   test("an expired call no longer blocks the student", async () => {

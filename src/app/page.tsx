@@ -1,13 +1,13 @@
 import Image from "next/image";
-import { ArrowRight, Mic } from "lucide-react";
+import { ArrowRight, Mic, Video } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DocumentLink } from "@/features/learn-ii-drive/document-link";
 import { DriveShell, Logo } from "@/features/learn-ii-drive/drive-shell";
 import { ForkIcon, HandbookIcon, ShieldLanesIcon, WheelCoachIcon, WindshieldIcon } from "@/features/learn-ii-drive/ui/method-icons";
 import { NavLinks } from "@/features/learn-ii-drive/ui/nav-links";
-import { driveIdentity } from "@/features/learn-ii-drive/server/access";
+import { driveIdentity, isAdmin } from "@/features/learn-ii-drive/server/access";
 import { coachProfile } from "@/features/learn-ii-drive/server/coach-config";
-import { loginDisabled } from "@/features/learn-ii-drive/server/config";
+import { loginDisabled, realtimeEnabled } from "@/features/learn-ii-drive/server/config";
 import { academyLinks } from "@/features/learn-ii-drive/server/learnworlds";
 
 const pillars = [
@@ -21,12 +21,13 @@ const pillars = [
 export default async function Home() {
   const student = await driveIdentity().catch(() => null);
   const coach = coachProfile();
+  const video = realtimeEnabled() && coach.avatar.status === "ready";
   const { course } = academyLinks();
   const canEnter = Boolean(student) || loginDisabled();
   return (
     <DriveShell links={
       canEnter
-        ? <NavLinks />
+        ? <NavLinks admin={student !== null && isAdmin(student)} />
         : <Button asChild variant="outline" className="min-h-11"><DocumentLink href="/login">Sign in</DocumentLink></Button>
     }>
       {/*
@@ -92,6 +93,9 @@ export default async function Home() {
             {coach.name} explains your decisions, answers your follow-up questions and remembers what you&apos;ve discussed during the lesson. Tap the
             <Mic aria-label="microphone" className="mx-1 inline size-4 text-gold" />and speak, type, or share a photo of a road situation.
           </p>
+          <Button asChild className="min-h-12 px-6 text-base sm:justify-self-start">
+            <DocumentLink href={canEnter ? "/learn/coach" : "/login?callbackUrl=%2Flearn%2Fcoach"}>{video ? <Video aria-hidden="true" /> : <Mic aria-hidden="true" />} {video ? "Video call with" : "Talk to"} {coach.name}</DocumentLink>
+          </Button>
           <p className="text-xs text-muted-foreground">The coach is AI-generated and grounded in approved lesson content. It doesn&apos;t replace a licensed instructor or the official driver handbook.</p>
         </div>
       </section>

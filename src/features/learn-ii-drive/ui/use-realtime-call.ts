@@ -48,6 +48,10 @@ const captionTickMs = 150;
 const disconnectGraceMs = 8000;
 /** Networks that block WebRTC (some school and office firewalls) never connect; say so instead of spinning. */
 const connectTimeoutMs = 15_000;
+/** The server answers in a few seconds; without a limit a stalled request would show "Connecting" for good. */
+const ticketTimeoutMs = 30_000;
+/** After a phone call or Siri, how long the phone gets to hand the microphone back. */
+const microphoneReturnMs = 4000;
 /** How long the coach waits for its video before speaking first; after this it starts by voice. */
 const avatarWaitMs = 8000;
 
@@ -96,6 +100,12 @@ type Call = {
   /** Only when the coach can be animated. */
   stage?: { context: AudioContext; video: HTMLVideoElement };
   avatar?: LiveAvatar;
+  /** Keeps the phone from locking itself during a hands-free conversation. */
+  wakeLock?: WakeLockSentinel;
+  /** Restarts whatever the phone paused while the page was in the background. */
+  wake?: () => void;
+  /** The server no longer knows this call, for example because another one replaced it. */
+  lost?: () => void;
   /** The current reply is heard through the animated coach, not directly. */
   viaAvatar: boolean;
   lease?: string;
@@ -106,6 +116,7 @@ type Call = {
   flushTimer?: number;
   disconnectTimer?: number;
   connectTimer?: number;
+  microphoneTimer?: number;
   /** Turns in the provider's conversation order, which is the order they were spoken. */
   turns: Turn[];
   saves: Promise<void>;
@@ -210,6 +221,10 @@ export function useRealtimeCall({ sessionId, animated, onSession, onAuthError }:
             latest.current.onAuthError(failure);
             break;
           }
+          if (failure instanceof LessonRequestError && failure.code === "live-call-ended") {
+            call.lost?.();
+            break;
+          }
           // The server stores a turn once per lease and item, so one retry cannot duplicate it.
           if (attempt === 0) await new Promise((resolve) => window.setTimeout(resolve, 800));
         }
@@ -249,6 +264,8 @@ export function useRealtimeCall({ sessionId, animated, onSession, onAuthError }:
     window.clearTimeout(call.flushTimer);
     window.clearTimeout(call.disconnectTimer);
     window.clearTimeout(call.connectTimer);
+    window.clearTimeout(call.microphoneTimer);
+    void call.wakeLock?.release().catch(() => undefined);
     call.microphone?.getTracks().forEach((track) => track.stop());
     call.channel.close();
     call.pc.close();
@@ -299,9 +316,14 @@ export function useRealtimeCall({ sessionId, animated, onSession, onAuthError }:
       current.current = null;
       if (call) finish(call);
     }
+    function visible() {
+      if (document.visibilityState === "visible") current.current?.wake?.();
+    }
     window.addEventListener("pagehide", exit);
+    document.addEventListener("visibilitychange", visible);
     return () => {
       window.removeEventListener("pagehide", exit);
+      document.removeEventListener("visibilitychange", visible);
       exit();
     };
   }, [finish]);
@@ -503,6 +525,7 @@ export function useRealtimeCall({ sessionId, animated, onSession, onAuthError }:
         // The video stopped mid-reply: carry on with the direct voice.
         call.viaAvatar = false;
         call.audio.muted = false;
+        audio.play().catch(() => setStatus((value) => ({ ...value, audioBlocked: true })));
       }
       setStatus((value) => ({ ...value, avatar, video: avatar === "live" ? stage?.video ?? null : null }));
     }
@@ -541,11 +564,33 @@ export function useRealtimeCall({ sessionId, animated, onSession, onAuthError }:
         }, disconnectGraceMs);
       }
     };
-    call.connectTimer = window.setTimeout(() => {
-      if (current.current === call && channel.readyState !== "open") {
-        end("The live call couldn't connect. Your network may block live audio; use the microphone button or type instead.");
-      }
-    }, connectTimeoutMs);
+    call.lost = () => {
+      if (current.current === call) end("This call ended because its time was up or another one was started. Your progress is saved.");
+    };
+    function holdScreen() {
+      // Optional: older phones don't support it, and low-power mode refuses it.
+      navigator.wakeLock?.request("screen").then((lock) => {
+        if (current.current !== call) return void lock.release();
+        // Two requests can overlap; only one lock may stay, or the phone never sleeps again.
+        void call.wakeLock?.release().catch(() => undefined);
+        call.wakeLock = lock;
+      }).catch(() => undefined);
+    }
+    call.wake = () => {
+      const track = call.microphone?.getAudioTracks()[0];
+      if (!track) return;
+      if (call.wakeLock?.released !== false) holdScreen();
+      Promise.all([audio.play(), call.avatar?.resume()]).then(
+        () => setStatus((value) => ({ ...value, audioBlocked: false })),
+        () => { if (current.current === call) setStatus((value) => ({ ...value, audioBlocked: true })); },
+      );
+      window.clearTimeout(call.microphoneTimer);
+      call.microphoneTimer = window.setTimeout(() => {
+        if (current.current === call && (track.muted || track.readyState === "ended")) {
+          end("Your phone is using the microphone for something else, so the call ended. Your progress is saved, and you can start another call.");
+        }
+      }, microphoneReturnMs);
+    };
     // Reveals the coach's captions in step with the voice.
     call.captionTimer = window.setInterval(() => {
       if (call.turns.some((turn) => turn.audio === "playing" && !turn.settled)) publish(call);
@@ -556,6 +601,11 @@ export function useRealtimeCall({ sessionId, animated, onSession, onAuthError }:
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false,
       });
       call.microphone = microphone;
+      // Siri and phone calls take the microphone away and give it back.
+      microphone.getAudioTracks()[0]?.addEventListener("unmute", () => { if (current.current === call) call.wake?.(); });
+      microphone.getAudioTracks()[0]?.addEventListener("ended", () => {
+        if (current.current === call) end("The microphone was disconnected, so the call ended. Your progress is saved, and you can start another call.");
+      });
       if (current.current !== call) {
         release(call);
         return;
@@ -563,7 +613,9 @@ export function useRealtimeCall({ sessionId, animated, onSession, onAuthError }:
       microphone.getAudioTracks().forEach((track) => pc.addTrack(track, microphone));
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
-      const ticket = await lessonRequest(`/api/lessons/sessions/${sessionId}/live`, liveStartResponseSchema, postJson({ sdp: offer.sdp }));
+      const ticket = await lessonRequest(`/api/lessons/sessions/${sessionId}/live`, liveStartResponseSchema, {
+        ...postJson({ sdp: offer.sdp }), signal: AbortSignal.timeout(ticketTimeoutMs),
+      });
       call.lease = ticket.lease;
       call.expiresAt = ticket.expiresAt;
       if (current.current !== call) {
@@ -571,6 +623,13 @@ export function useRealtimeCall({ sessionId, animated, onSession, onAuthError }:
         return;
       }
       if (stage) call.avatar = connectAvatar({ sessionId, lease: ticket.lease, ...stage, voice, onStatus: onAvatar });
+      // Started only now, so time spent on the microphone question doesn't count.
+      call.connectTimer = window.setTimeout(() => {
+        if (current.current === call && channel.readyState !== "open") {
+          end("The live call couldn't connect. Your network may block live audio; use the microphone button or type instead.");
+        }
+      }, connectTimeoutMs);
+      holdScreen();
       await pc.setRemoteDescription({ type: "answer", sdp: ticket.sdp });
       const tick = () => {
         const left = Math.max(0, Math.round((ticket.expiresAt - Date.now()) / 1000));
@@ -580,11 +639,14 @@ export function useRealtimeCall({ sessionId, animated, onSession, onAuthError }:
       call.timer = window.setInterval(tick, 1000);
       tick();
     } catch (failure) {
-      if (current.current === call) current.current = null;
+      // A call the student already ended can still fail late; it must not touch the screen of the next one.
+      const active = current.current === call;
+      if (active) current.current = null;
       call.ended = true;
       release(call);
-      setTurns([]);
       if (fatalError(failure)) latest.current.onAuthError(failure);
+      if (!active) return;
+      setTurns([]);
       setStatus({ ...idle, message: startMessage(failure) });
     }
   }, [animated, end, handleEvent, publish, release, sessionId]);
@@ -598,7 +660,8 @@ export function useRealtimeCall({ sessionId, animated, onSession, onAuthError }:
 
   const resumeAudio = useCallback(async () => {
     try {
-      await Promise.all([current.current?.audio.play(), current.current?.stage?.video.play()]);
+      // The video only has sound while the animated coach is live; waiting for it otherwise never finishes.
+      await Promise.all([current.current?.audio.play(), current.current?.avatar?.resume()]);
       setStatus((value) => ({ ...value, audioBlocked: false }));
     } catch {
       setStatus((value) => ({ ...value, message: "Your browser blocked the coach's voice. Tap the button again." }));

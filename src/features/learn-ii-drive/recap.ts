@@ -15,18 +15,22 @@ export type Recap = {
   saferOnTry: number | null;
   /** Tries at the harder version. */
   challenge: RoundSummary;
-  /** Questions the student asked the coach during this attempt (typed, spoken or live). */
-  coachQuestions: number;
   reflection: Reflection;
 };
 
-function summarize(attempts: SessionSnapshot["practice"]): RoundSummary {
+/** All a recap needs, so results pages never have to load a conversation. */
+export type RecapInput = {
+  decision: { choiceId: string } | null;
+  practice: readonly Pick<SessionSnapshot["practice"][number], "choiceId" | "outcome">[];
+};
+
+function summarize(attempts: RecapInput["practice"]): RoundSummary {
   const index = attempts.findIndex((attempt) => attempt.outcome === "safer");
   return { tries: attempts.length, saferOnTry: index === -1 ? null : index + 1 };
 }
 
 /** Builds the end-of-lesson recap from what the server stored; null until a decision exists. */
-export function buildRecap(scenario: ScenarioDefinition, session: SessionSnapshot): Recap | null {
+export function buildRecap(scenario: ScenarioDefinition, session: RecapInput): Recap | null {
   const first = session.decision && resolveChoice(scenario, session.decision.choiceId);
   if (!first) return null;
   const challengeIds = new Set(scenario.challenge.choices.map((choice) => choice.id));
@@ -40,10 +44,12 @@ export function buildRecap(scenario: ScenarioDefinition, session: SessionSnapsho
     : first.outcome === "risky" ? "improved"
     : repeat.saferOnTry === 1 ? "steady"
     : "wavered";
-  return {
-    first, tries: repeat.tries, saferOnTry: repeat.saferOnTry, challenge, reflection,
-    coachQuestions: session.messages.filter((message) => message.role === "student").length,
-  };
+  return { first, tries: repeat.tries, saferOnTry: repeat.saferOnTry, challenge, reflection };
+}
+
+/** Questions the student asked the coach during this attempt (typed, spoken or live). */
+export function questionsAsked(session: Pick<SessionSnapshot, "messages">) {
+  return session.messages.filter((message) => message.role === "student").length;
 }
 
 export const reflectionText: Record<Reflection, string> = {
@@ -55,16 +61,28 @@ export const reflectionText: Record<Reflection, string> = {
   unpracticed: "You didn't try the practice question in this attempt. Practicing a decision once makes it easier to make in real traffic.",
 };
 
+const describe = (round: RoundSummary) => round.saferOnTry === null
+  ? `${round.tries} ${round.tries === 1 ? "try" : "tries"}, not safer yet`
+  : round.saferOnTry === 1 ? "safer on the first try" : `safer on try ${round.saferOnTry}`;
+
+const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** Each practice question on its own, for results pages. */
+export function practiceRounds(recap: Recap) {
+  return {
+    // The lesson skips the repeat when the first decision was already the safer one.
+    repeat: recap.tries > 0 ? sentence(describe({ tries: recap.tries, saferOnTry: recap.saferOnTry }))
+      : recap.first.outcome === "safer" ? "Skipped, safer first" : "Not tried",
+    challenge: recap.challenge.tries > 0 ? sentence(describe(recap.challenge)) : "Not tried",
+  };
+}
+
 /** Short description of the practice for the recap tiles. */
 export function practiceSummary(recap: Recap) {
-  const describe = (round: RoundSummary) => round.saferOnTry === null
-    ? `${round.tries} ${round.tries === 1 ? "try" : "tries"}, not safer yet`
-    : round.saferOnTry === 1 ? "safer on the first try" : `safer on try ${round.saferOnTry}`;
   const parts = [
     ...(recap.tries > 0 ? [describe({ tries: recap.tries, saferOnTry: recap.saferOnTry })] : []),
     ...(recap.challenge.tries > 0 ? [`harder version: ${describe(recap.challenge)}`] : []),
   ];
   if (parts.length === 0) return "Not tried";
-  const text = parts.join(" · ");
-  return text.charAt(0).toUpperCase() + text.slice(1);
+  return sentence(parts.join(" · "));
 }

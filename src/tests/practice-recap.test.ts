@@ -1,7 +1,7 @@
 /** @jest-environment node */
 import { PGlite } from "@electric-sql/pglite";
 import type { SessionSnapshot } from "@/features/learn-ii-drive/contracts";
-import { buildRecap, practiceSummary } from "@/features/learn-ii-drive/recap";
+import { buildRecap, practiceRounds, practiceSummary, questionsAsked } from "@/features/learn-ii-drive/recap";
 import { getScenario } from "@/features/learn-ii-drive/scenarios";
 import type { DriveStudent } from "@/features/learn-ii-drive/server/access";
 import { maxPracticeTries } from "@/features/learn-ii-drive/server/lesson-store";
@@ -104,8 +104,10 @@ describe("recap", () => {
   });
 
   test("counts coach questions, describes the practice, and has nothing to say before a decision", () => {
-    const recap = buildRecap(scenario, snapshot("brake", [["brake", "risky"], ["give-space", "safer"]], 3))!;
-    expect(recap.coachQuestions).toBe(3);
+    const session = snapshot("brake", [["brake", "risky"], ["give-space", "safer"]], 3);
+    const recap = buildRecap(scenario, session)!;
+    expect(questionsAsked(session)).toBe(3);
+    expect(practiceRounds(recap)).toEqual({ repeat: "Safer on try 2", challenge: "Not tried" });
     expect(recap.saferOnTry).toBe(2);
     expect(practiceSummary(recap)).toBe("Safer on try 2");
     expect(buildRecap(scenario, { ...snapshot("brake", []), decision: null })).toBeNull();

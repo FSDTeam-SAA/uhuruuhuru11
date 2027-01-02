@@ -61,13 +61,23 @@ test("a driver's short code works however it is typed, and only for that driver"
   expect(accountCode("driver-password-1")).toBeNull();
 });
 
+test("one bad entry is skipped and logged without naming anyone; the others still sign in", () => {
+  const log = jest.spyOn(console, "error").mockImplementation(() => undefined);
+  const good = { name: "Test driver", email: studentEmail, expiresAt: new Date(Date.now() + 60_000).toISOString(), codeSha256: createHash("sha256").update("DRIVE7K2MX9QAR4TW").digest("hex") };
+  process.env.DRIVE_REVIEW_ACCOUNTS = JSON.stringify([{ ...good, email: "private-typo", role: "ADMIN" }, { ...good, email: "x@example.test", role: "OWNER" }, good]);
+  expect(validateReviewCredentials(studentEmail, "DRIVE-7K2M-X9QA-R4TW")).toMatchObject({ name: "Test driver", role: "USER" });
+  expect(validateReviewCredentials("x@example.test", "DRIVE-7K2M-X9QA-R4TW")).toBeNull();
+  expect(log).toHaveBeenCalledTimes(2);
+  expect(JSON.stringify(log.mock.calls)).not.toMatch(/private-typo|Test driver/);
+});
+
 test("the account script makes logins the app accepts and keeps existing ones", () => {
   const folder = mkdtempSync(join(tmpdir(), "drive-accounts-test-"));
   const made: string[] = [];
   const run = (csv: string, ...extra: string[]) => {
     writeFileSync(join(folder, "drivers.csv"), csv);
     const output = execFileSync(process.execPath, ["scripts/driver-accounts.mjs", join(folder, "drivers.csv"), ...extra], { encoding: "utf8" });
-    const [logins, accounts] = ["Codes for the drivers: ", "Value for DRIVE_REVIEW_ACCOUNTS: "].map((label) => output.split(label)[1].split("\n")[0]);
+    const [logins, accounts] = ["Access codes: ", "Value for DRIVE_REVIEW_ACCOUNTS: "].map((label) => output.split(label)[1].split("\n")[0]);
     made.push(dirname(logins));
     return { output, logins: readFileSync(logins, "utf8"), accounts, mode: statSync(logins).mode & 0o777 };
   };
@@ -83,7 +93,25 @@ test("the account script makes logins the app accepts and keeps existing ones", 
     const second = run(`Ann Lee,${studentEmail}\nBo Ray,bo@example.test\n`, "--existing", first.accounts);
     process.env.DRIVE_REVIEW_ACCOUNTS = readFileSync(second.accounts, "utf8");
     expect(validateReviewCredentials(studentEmail, code)?.name).toBe("Ann Lee");
-    expect(validateReviewCredentials("bo@example.test", second.logins.match(/DRIVE-\S+/)![0])?.name).toBe("Bo Ray");
+    const boCode = second.logins.match(/DRIVE-\S+/)![0];
+    expect(validateReviewCredentials("bo@example.test", boCode)).toMatchObject({ name: "Bo Ray", role: "USER" });
+
+    const third = run("Admin Person,admin@example.test\n", "--existing", second.accounts, "--admin");
+    process.env.DRIVE_REVIEW_ACCOUNTS = readFileSync(third.accounts, "utf8");
+    expect(validateReviewCredentials("admin@example.test", third.logins.match(/DRIVE-\S+/)![0])?.role).toBe("ADMIN");
+    expect(validateReviewCredentials(studentEmail, code)?.role).toBe("USER");
+
+    const promoted = run("Bo Ray,bo@example.test\n", "--existing", third.accounts, "--admin");
+    process.env.DRIVE_REVIEW_ACCOUNTS = readFileSync(promoted.accounts, "utf8");
+    expect(validateReviewCredentials("bo@example.test", boCode)?.role).toBe("ADMIN");
+
+    const output = execFileSync(process.execPath, ["scripts/driver-accounts.mjs", "--reset", "BO@example.test", "--existing", third.accounts], { encoding: "utf8" });
+    const [logins, accounts] = ["Access codes: ", "Value for DRIVE_REVIEW_ACCOUNTS: "].map((label) => output.split(label)[1].split("\n")[0]);
+    made.push(dirname(logins));
+    process.env.DRIVE_REVIEW_ACCOUNTS = readFileSync(accounts, "utf8");
+    expect(validateReviewCredentials("bo@example.test", boCode)).toBeNull();
+    expect(validateReviewCredentials("bo@example.test", readFileSync(logins, "utf8").match(/DRIVE-\S+/)![0])?.name).toBe("Bo Ray");
+    expect(validateReviewCredentials(studentEmail, code)?.name).toBe("Ann Lee");
   } finally {
     for (const path of [folder, ...made]) rmSync(path, { recursive: true, force: true });
   }

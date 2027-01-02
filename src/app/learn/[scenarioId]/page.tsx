@@ -29,8 +29,9 @@ export default async function LessonPage({ params }: { params: Promise<{ scenari
 
   let initial;
   let coach;
+  let autoVoice;
   try {
-    ({ snapshot: initial, coach } = await openLessonWithCoach(student, scenario.id));
+    ({ snapshot: initial, coach, autoVoice } = await openLessonWithCoach(student, scenario.id));
   } catch {
     return (
       <StatusScreen icon="refresh" title="We couldn't load your lesson" actions={<Button asChild className="min-h-12"><a href={`/learn/${scenario.id}`}>Try again</a></Button>}>
@@ -46,6 +47,7 @@ export default async function LessonPage({ params }: { params: Promise<{ scenari
       coach={coach}
       firstName={firstName(student)}
       initial={initial}
+      autoVoice={autoVoice}
       coachEnabled={coachEnabled()}
       voiceEnabled={voiceEnabled()}
       realtimeEnabled={realtimeEnabled()}

@@ -49,23 +49,24 @@ async function requireLease(owner: string, sessionId: string, lease: string, gra
   return leaseRow.parse(row);
 }
 
-/** One call per student at a time; a stale lease from a closed tab is taken over once it expires. */
+/**
+ * One call per student at a time: a new call takes over from an earlier one, so a tab the phone closed
+ * never blocks the student. Limits come first, so a refused start leaves the earlier call alone.
+ */
 export async function startLiveCall(student: DriveStudent, sessionId: string, offer: string) {
   if (!realtimeEnabled()) throw new DriveError(503, "Live voice is not available right now. You can still use the microphone button or type.", "live-unavailable");
   const { instructions, voice } = await instructionsFor(student, sessionId);
+  await limit("live-call", student.owner, 6, hour, "You've started several live calls. Please wait a while before the next one.");
+  await limit("live-call", "all", 120, hour, "Live voice is busy. Please try again shortly or use the microphone button.");
+  // Its own bucket: windows of different lengths in one bucket would clear each other's counts.
+  await limit("live-call-day", "all", 200, 24 * hour, "Today's live calls are used up. You can still use the microphone button or type.");
   const lease = randomUUID();
-  const now = Date.now();
-  const expiresAt = now + liveCallSeconds * 1000;
-  const reserved = await queryOne(`
+  const expiresAt = Date.now() + liveCallSeconds * 1000;
+  await query(`
     INSERT INTO lesson_live_calls (owner, session_id, lease, call_id, expires_at) VALUES ($1, $2, $3, NULL, $4)
     ON CONFLICT (owner) DO UPDATE SET session_id = EXCLUDED.session_id, lease = EXCLUDED.lease, call_id = NULL, expires_at = EXCLUDED.expires_at
-      WHERE lesson_live_calls.expires_at <= $5
-    RETURNING lease
-  `, [student.owner, sessionId, lease, expiresAt, now]);
-  if (!reserved) throw new DriveError(409, "A live call is already open. End it before starting another.", "live-call-active");
+  `, [student.owner, sessionId, lease, expiresAt]);
   try {
-    await limit("live-call", student.owner, 6, hour, "You've started several live calls. Please wait a while before the next one.");
-    await limit("live-call", "all", 120, hour, "Live voice is busy. Please try again shortly or use the microphone button.");
     const { answer, callId } = await createRealtimeCall(offer, realtimeSession({
       model: aiModels.realtime(),
       voice,
@@ -97,6 +98,7 @@ export async function liveAvatar(student: DriveStudent, sessionId: string, lease
   const avatarId = avatarIdOf(own ? parseStoredCoach(own) : null);
   if (!avatarId) throw new DriveError(409, "This coach has no animated version.", "avatar-unavailable");
   await limit("live-avatar", student.owner, 6, 24 * hour, "You've used today's animated calls. Your coach continues by voice.");
+  await limit("live-avatar", "all", 80, 24 * hour, "Today's animated calls are used up. Your coach continues by voice.");
   try {
     return { sessionToken: await issueAvatarToken(avatarId) };
   } catch {

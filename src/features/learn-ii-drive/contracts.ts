@@ -87,6 +87,7 @@ export const speechRequestSchema = z.union([
   z.object({ messageId: z.uuid() }).strict(),
   z.object({ cueId: z.string().regex(/^[\w:.-]{1,60}$/) }).strict(),
 ]);
+export const preferencesSchema = z.object({ autoVoice: z.boolean() }).strict();
 export const planRequestSchema = z.object({ text: z.string().trim().min(3).max(400) }).strict();
 
 export const coachTurnResponseSchema = z.object({

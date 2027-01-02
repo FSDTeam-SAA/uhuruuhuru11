@@ -13,12 +13,17 @@ export async function proxy(request: NextRequest) {
   const microphone = lessonPage.test(pathname) && voiceEnabled();
   // The animated coach: the hosts Anam documents for its browser SDK, only where a live call can happen.
   const liveSources = microphone && envValue("ANAM_API_KEY") ? ["https://api.anam.ai", "https://connect.anam.ai", "wss://connect.anam.ai"] : [];
+  // Safari loads the animated coach's audio worklet by URL, which 'strict-dynamic' switches off. All of the
+  // app's own scripts come from this origin, so 'self' plus the nonce covers them on these pages.
+  const trust = liveSources.length ? "" : " 'strict-dynamic'";
   const apiOrigin = process.env.NEXT_PUBLIC_API_URL
     ? new URL(process.env.NEXT_PUBLIC_API_URL).origin
     : "";
   const csp = [
     "default-src 'self'",
-    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${isDev ? " 'unsafe-eval'" : ""}`,
+    `script-src 'self' 'nonce-${nonce}'${trust}${isDev ? " 'unsafe-eval'" : ""}`,
+    // The iPhone photo converter runs in a worker it builds itself.
+    ...(pathname.startsWith("/learn") ? ["worker-src 'self' blob:"] : []),
     // Radix and motion components use inline style attributes.
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob: https://img.freepik.com https://res.cloudinary.com https://api.dicebear.com",

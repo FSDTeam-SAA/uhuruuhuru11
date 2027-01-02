@@ -66,7 +66,7 @@ describe("database round trips per lesson action", () => {
     expect((await trips(() => restartLesson(learner, id))).db).toBeLessThanOrEqual(2);
   });
 
-  test("a coach question is two round trips around the AI, and speech is one", async () => {
+  test("a coach question is two round trips around the AI, and new speech is two", async () => {
     const { id } = await openLesson(learner, "road-rage");
     await sendEvent(learner, id, "START_LESSON");
     const asked = await trips(() => coachTurn(learner, id, "What if they keep following me?", "text"));
@@ -74,7 +74,8 @@ describe("database round trips per lesson action", () => {
     expect(asked.result.coachError).toBeNull();
     expect(asked.result.session.messages.map((message) => message.role)).toEqual(["student", "coach"]);
     const spoken = await trips(async () => (await speakMessage(learner, id, { messageId: asked.result.coachMessageId! })).arrayBuffer());
-    expect(spoken.db).toBe(1);
+    // The second is the shared daily limit, counted only when speech is really made.
+    expect(spoken.db).toBe(2);
   });
 
   test("the wait is reported as Server-Timing so a slow action can be traced", async () => {

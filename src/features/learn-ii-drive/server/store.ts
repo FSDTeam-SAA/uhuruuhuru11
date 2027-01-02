@@ -46,6 +46,8 @@ const schema = [
   `CREATE TABLE IF NOT EXISTS drive_students (
     owner TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL
   )`,
+  // Whether the coach speaks its lines by itself; empty until the student chooses.
+  `ALTER TABLE drive_students ADD COLUMN IF NOT EXISTS auto_voice BOOLEAN`,
   `CREATE TABLE IF NOT EXISTS drive_limits (
     bucket TEXT NOT NULL, actor TEXT NOT NULL, slot BIGINT NOT NULL, count INTEGER NOT NULL,
     PRIMARY KEY (bucket, actor, slot)
@@ -206,17 +208,21 @@ export async function allowAction(bucket: string, actor: string, limit: number, 
   return Boolean(await queryOne(text, params));
 }
 
+/** Returns the student's saved preferences, so a page that opens a lesson needs no separate lookup. */
 export function rememberStudentStatement(owner: string, name: string, email: string): Statement {
   return {
     text: `
     INSERT INTO drive_students (owner, name, email) VALUES ($1, $2, $3)
     ON CONFLICT (owner) DO UPDATE SET name = EXCLUDED.name, email = EXCLUDED.email
+    RETURNING auto_voice
   `,
     params: [owner, name, email],
   };
 }
 
-export async function rememberStudent(owner: string, name: string, email: string) {
-  const { text, params } = rememberStudentStatement(owner, name, email);
-  await query(text, params);
+export async function saveAutoVoice(student: { owner: string; name: string; email: string }, on: boolean) {
+  await query(`
+    INSERT INTO drive_students (owner, name, email, auto_voice) VALUES ($1, $2, $3, $4)
+    ON CONFLICT (owner) DO UPDATE SET auto_voice = EXCLUDED.auto_voice
+  `, [student.owner, student.name, student.email, on]);
 }

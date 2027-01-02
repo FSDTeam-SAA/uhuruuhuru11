@@ -214,20 +214,23 @@ export async function saveVoiceCoach(request: Request, owner: string, later: (ta
     if (form.get("consent") !== coachPictureConsentVersion) throw new DriveError(400, "Confirm that you're allowed to use this picture.", "consent-required");
     const { picture, full } = await prepareCoachPicture(photo);
     const animate = anamConfigured();
-    // Creations are capped by the provider's plan, so one student cannot use up everyone's.
-    const allowed = animate && await allowAction("avatar-create", owner, 5, day);
+    // Creations are capped by the provider's plan, so one student cannot use up everyone's. Refused before
+    // anything is changed, so the coach the student already has keeps working.
+    if (animate && !(await allowAction("avatar-create", owner, 5, day) && await allowAction("avatar-create", "all", 40, day))) {
+      throw new DriveError(429, "No more photos can be animated today. Your current coach hasn't changed. Try again tomorrow, or choose a ready-made coach.", "rate-limited");
+    }
     const job = `learner-${randomUUID()}`;
-    const state = !animate ? null : allowed ? "creating" : "failed";
+    const state = animate ? "creating" : null;
     await batch([queueErasure(owner), {
       text: `
-        INSERT INTO drive_voice_coaches (owner, name, voice, photo, consent_version, consent_at, updated_at, avatar_state, avatar_error, avatar_job, avatar_started_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $6, $7, $8, $9, $6)
+        INSERT INTO drive_voice_coaches (owner, name, voice, photo, consent_version, consent_at, updated_at, avatar_state, avatar_job, avatar_started_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $6, $7, $8, $6)
         ON CONFLICT (owner) DO UPDATE SET name = EXCLUDED.name, voice = EXCLUDED.voice, photo = EXCLUDED.photo, preset = NULL,
           consent_version = EXCLUDED.consent_version, consent_at = EXCLUDED.consent_at, updated_at = EXCLUDED.updated_at,
-          avatar_id = NULL, avatar_state = EXCLUDED.avatar_state, avatar_error = EXCLUDED.avatar_error, avatar_job = EXCLUDED.avatar_job,
+          avatar_id = NULL, avatar_state = EXCLUDED.avatar_state, avatar_error = NULL, avatar_job = EXCLUDED.avatar_job,
           avatar_started_at = EXCLUDED.avatar_started_at, avatar_seconds = NULL
       `,
-      params: [owner, name, voice, picture.toString("base64"), coachPictureConsentVersion, now, state, state === "failed" ? "limit" : null, job],
+      params: [owner, name, voice, picture.toString("base64"), coachPictureConsentVersion, now, state, job],
     }]);
     later(async () => {
       if (state === "creating") await makeAvatar(owner, job, Date.parse(now), full);

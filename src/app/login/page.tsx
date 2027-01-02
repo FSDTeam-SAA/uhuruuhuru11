@@ -4,7 +4,7 @@ import { LoginForm } from "@/features/auth/login-form";
 import { reviewAccessConfigured } from "@/features/auth/review";
 import { DriveShell, Logo } from "@/features/learn-ii-drive/drive-shell";
 import { loginDisabled } from "@/features/learn-ii-drive/server/config";
-import { driveIdentity } from "@/features/learn-ii-drive/server/access";
+import { driveIdentity, isAdmin } from "@/features/learn-ii-drive/server/access";
 import { launchEnabled } from "@/features/learn-ii-drive/server/launch";
 import { academyLinks } from "@/features/learn-ii-drive/server/learnworlds";
 
@@ -12,7 +12,7 @@ export const metadata = { title: "Sign in | LEARN II DRIVE" };
 
 /** Only same-site lesson pages (and the admin dashboard) are accepted as post-login destinations. */
 function safeDestination(value: string | string[] | undefined) {
-  return typeof value === "string" && /^\/(?:dashboard|learn(?:\/[a-z0-9-]{1,40})?)$/.test(value) ? value : "/learn";
+  return typeof value === "string" && /^\/(?:dashboard|learn(?:\/[a-z0-9-]{1,40})?)$/.test(value) ? value : null;
 }
 
 export default async function LoginPage({ searchParams }: { searchParams: Promise<{ callbackUrl?: string | string[]; expired?: string }> }) {
@@ -20,7 +20,8 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
   if (loginDisabled()) redirect("/learn");
   const callbackUrl = safeDestination(query.callbackUrl);
   const student = await driveIdentity();
-  if (student) redirect(callbackUrl === "/dashboard" && student.role.toUpperCase() !== "ADMIN" ? "/learn" : callbackUrl);
+  // Each person lands on their own page: the academy on the results, drivers on their progress.
+  if (student) redirect(isAdmin(student) ? callbackUrl ?? "/dashboard" : callbackUrl && callbackUrl !== "/dashboard" ? callbackUrl : "/learn");
   const reviewAvailable = reviewAccessConfigured();
   const enabled = Boolean(process.env.NEXTAUTH_SECRET && (process.env.NEXT_PUBLIC_API_URL || reviewAvailable));
   const { course, school } = academyLinks();
@@ -29,7 +30,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
       <section className="mx-auto grid w-full max-w-md gap-6 py-4 sm:py-10">
         <div className="grid justify-items-center gap-3 text-center">
           <Logo height={132} priority className="drop-shadow-[0_0_30px_rgb(241_189_42_/_0.2)]" />
-          <h1 className="text-3xl font-extrabold sm:text-4xl">Sign in to your lessons</h1>
+          <h1 className="text-3xl font-extrabold sm:text-4xl">Sign in</h1>
           <p className="text-muted-foreground">{reviewAvailable ? "Use the email and access code you received from II Learn Academy." : "Use the email associated with your II Learn Academy account."}</p>
         </div>
         {launchEnabled() && (course ?? school) && (

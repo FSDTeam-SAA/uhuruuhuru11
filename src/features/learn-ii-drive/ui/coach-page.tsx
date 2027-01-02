@@ -66,7 +66,7 @@ export function CoachPage({ coach: initialCoach, initial, lesson, coachEnabled, 
 
   const lessonLink = (
     <DocumentLink href={`/learn/${lesson.id}`}>
-      {finished ? <><RotateCcw aria-hidden="true" /> Practice again</> : notStarted ? <><PlayCircle aria-hidden="true" /> Start the lesson</> : <>Continue the lesson <ArrowRight aria-hidden="true" /></>}
+      {finished ? <><RotateCcw aria-hidden="true" /> Practice again</> : notStarted ? <><PlayCircle aria-hidden="true" /> Start the lesson</> : <>Continue<span className="max-lg:sr-only"> the lesson</span> <ArrowRight aria-hidden="true" /></>}
     </DocumentLink>
   );
   const stepLabel = finished ? "Completed" : `Step ${step + 1} of ${methodology.length}`;
@@ -78,13 +78,16 @@ export function CoachPage({ coach: initialCoach, initial, lesson, coachEnabled, 
       <h1 className="sr-only">Chat with {coach.name}, your AI driving coach</h1>
 
       {/* Phones: one slim strip so the conversation and message box stay on screen. */}
-      <div className="panel-gold flex items-center gap-3 p-3 lg:hidden">
+      <div className="grid grid-cols-1 gap-2 lg:hidden">
+      <div className="panel-gold flex items-center gap-3 p-3">
         <Image src={coach.photo} unoptimized={coach.custom} alt={coach.photoAlt} width={44} height={44} priority className="size-11 shrink-0 rounded-xl object-cover ring-1 ring-gold/60" />
         <div className="min-w-0 flex-1">
           <p className="truncate font-display text-base font-bold leading-tight">{coach.name}</p>
-          <p className="truncate text-xs text-muted-foreground">{lesson.title} · {finished ? "Complete" : methodology[step].label} · {stepLabel}</p>
+          <p className="truncate text-xs text-muted-foreground">{finished ? lesson.title : methodology[step].label} · {stepLabel}</p>
         </div>
         <Button asChild size="sm" variant={notStarted ? "default" : "outline"} className="min-h-11 shrink-0">{lessonLink}</Button>
+      </div>
+      <AvatarProgress coach={coach} />
       </div>
 
       <aside aria-label="Coach and lesson context" className="hidden content-start gap-4 lg:grid">
@@ -101,7 +104,7 @@ export function CoachPage({ coach: initialCoach, initial, lesson, coachEnabled, 
           <CoachCustomizer coach={coach} voiceEnabled={voiceEnabled} onChange={setCoach} onAuthError={setFatal}>
             <Button variant="outline" className="min-h-11 w-full"><UserPen aria-hidden="true" /> {coach.custom ? "Edit your coach" : "Create your own coach"}</Button>
           </CoachCustomizer>
-          {coach.avatar.status !== "ready" && <AvatarProgress coach={coach} />}
+          <AvatarProgress coach={coach} />
           <ul className="grid w-full gap-2 text-left">
             {abilities.map(({ icon: Icon, label, text }) => (
               <li key={label} className="flex gap-3 rounded-xl bg-background/50 p-3">
